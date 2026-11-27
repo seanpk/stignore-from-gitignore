@@ -1,19 +1,13 @@
 """Unit tests for the .stignore translation. No Syncthing needed."""
 
-import importlib.machinery
-import importlib.util
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, os.pardir, "stignore-from-gitignore")
-
-_loader = importlib.machinery.SourceFileLoader("sfg", SCRIPT)
-_spec = importlib.util.spec_from_loader("sfg", _loader)
-sfg = importlib.util.module_from_spec(_spec)
-_loader.exec_module(sfg)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
+import stignore_from_gitignore as sfg  # noqa: E402
 
 
 class TranslateTest(unittest.TestCase):
