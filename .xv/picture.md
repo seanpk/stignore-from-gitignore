@@ -18,12 +18,18 @@ From the outsider read:
 - A developer running it by hand or from automation, on one or more repos (seen in the code: `REPO...` arguments, `--stdout`).
 - A Syncthing daemon, which consumes the output (seen in the code).
 - Agent tooling that creates worktrees under `.claude/worktrees` and `.xv/worktrees` (seen in the code: these are hard-excluded).
-- No roles, accounts or network surfaces.
+- No roles or accounts.
+- `verify` is a client of the local Syncthing REST API; the tool serves no network surface.
 
 ## The shape
 One module, `stignore_from_gitignore.py`, with no edges to other modules and no tables. `stignore-from-gitignore` is a launcher meant to be symlinked into `~/bin`. The boundary output lists "surface paths" such as `/.claude/worktrees`, but these are ignore patterns, not routes.
 
-Flow: `main` → `render` → `sources` (tracked and untracked-but-not-ignored `.gitignore` files, deepest first; `.git/info/exclude`; global excludes) → `translate` per line → output. The output has a fixed header, then `HARD_EXCLUDES`, then tracked files that match an ignore rule ("pinned"), then the translated rules, then a final `*`. It shells out to `git`. The file is written atomically (`.tmp` then replace) and only when its content changed.
+Flow: `main` → `render` → `sources` (tracked and untracked-but-not-ignored `.gitignore` files, deepest first; `.git/info/exclude`; global excludes) → `translate` per line → output.
+The output has a fixed header, then `HARD_EXCLUDES`, then tracked files that match an ignore rule ("pinned"), then the translated rules, then a final `*`.
+It shells out to `git`.
+The file is written atomically (`.tmp` then replace) and only when its content changed.
+`verify FOLDER_ID REPO` also runs `syncthing cli` for the GUI API key and address.
+It calls Syncthing's REST API over HTTP (`/rest/db/scan`, `/rest/db/status`, `/rest/db/file`).
 
 ## Names
 - "git ignores" = "Syncthing syncs": the tool flips the meaning of each rule.
@@ -43,7 +49,7 @@ Settled with Sean at init:
 
 ## Questions still open
 - Should worktrees or submodules, where `.git` is a file, be supported? (See above.)
-- Not covered by tests yet: `--stdout`, `main`, the global and `info/exclude` sources, `**` edge cases, escaping, and a real Syncthing.
+- Not covered by tests yet: `--stdout`, `main`, the global and `info/exclude` sources, `**` edge cases, and escaping.
 
 ## Vision
 A small public tool.
