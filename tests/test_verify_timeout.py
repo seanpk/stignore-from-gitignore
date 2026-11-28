@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
 LAUNCHER = os.path.join(ROOT, "stignore-from-gitignore")
@@ -39,6 +40,16 @@ class HangingSyncthing(unittest.TestCase):
                        check=True, capture_output=True, env=self.env)
         subprocess.run(["git", "-C", self.repo, "init"],
                        check=True, capture_output=True)
+        # One tracked file, so verify has a path to ask /rest/db/file about.
+        with open(os.path.join(self.repo, "tracked.txt"), "w") as f:
+            f.write("t")
+        subprocess.run(["git", "-C", self.repo, "add", "tracked.txt"],
+                       check=True, capture_output=True)
+        scanned = []
+        events = [
+            {"id": 1, "data": {"folder": FOLDER, "to": "scanning"}},
+            {"id": 2, "data": {"folder": FOLDER, "to": "idle"}},
+        ]
         self.seen = []
         seen = self.seen
         cfg = os.path.join(home, "config.xml")
@@ -65,6 +76,8 @@ class HangingSyncthing(unittest.TestCase):
 
             def do_POST(self):
                 self._maybe_hang("POST")
+                if "/rest/db/scan" in self.path:
+                    scanned.append(1)
                 self._send({})
 
             def do_GET(self):
@@ -76,6 +89,13 @@ class HangingSyncthing(unittest.TestCase):
                            "useTLS": False}
                     self._send({"version": 37, "gui": gui, "folders": [],
                                 "devices": [], "options": {}})
+                elif path == "/rest/events":
+                    q = urllib.parse.parse_qs(self.path.partition("?")[2])
+                    since = int(q.get("since", ["0"])[0])
+                    self._send([e for e in events
+                                if scanned and e["id"] > since])
+                elif path == "/rest/db/file":
+                    self._send({"local": {"modifiedBy": "ABC"}})
                 elif path == "/rest/db/status":
                     self._send({"state": "idle",
                                 "stateChanged": time.strftime(
@@ -122,6 +142,17 @@ class VerifyEveryCallTimeoutTest(HangingSyncthing):
 
     def test_an_events_call_that_never_answers_times_out(self):
         self.start_fake(lambda m, p: m == "GET" and p.startswith("/rest/events"))
+        self.run_bounded()
+
+    def test_a_db_file_call_that_never_answers_times_out(self):
+        # The rescan wait finishes at once; the index read then sits.
+        self.start_fake(lambda m, p: m == "GET" and p.startswith("/rest/db/file"))
+        self.run_bounded()
+
+    def test_a_syncthing_cli_call_that_never_answers_times_out(self):
+        # The credentials come from `syncthing cli`, which asks the config.
+        self.start_fake(lambda m, p: m == "GET" and p.startswith(
+            ("/rest/config", "/rest/system/config")))
         self.run_bounded()
 
 

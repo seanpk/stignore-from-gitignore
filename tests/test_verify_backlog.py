@@ -167,6 +167,15 @@ class SyncedTrapTest(tv.VerifyBase):
         self.expect(synced=["notes.txt", "docs/deep/a.txt"],
                     not_synced=["README.md", "tracked.txt", ".gitignore", "draft.md"])
 
+    def test_ignored_file_in_a_folder_kept_by_a_named_negated_rule_is_synced(self):
+        self.start_repo()
+        self.write(".gitignore", "*\n!docs/\n!*.md\n")
+        self.write("docs/a.md", "tracked, not ignored")
+        self.write("docs/x.txt", "untracked, ignored")
+        self.commit(".gitignore", "docs/a.md", force=True)
+        self.expect(synced=["docs/x.txt"],
+                    not_synced=["docs/a.md", ".gitignore"])
+
     def test_double_star_in_the_middle_matches_zero_or_more_folders(self):
         self.start_repo()
         self.write(".gitignore", "a/**/b.txt\n")
