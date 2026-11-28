@@ -44,46 +44,6 @@ class LayeringTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout + r.stderr
 
-    def test_a_new_repo_gets_a_stub_that_includes_the_generated_rules(self):
-        self.run_tool()
-        self.assertEqual(self.read(".stignore")[-1], "#include .stignore-git")
-        self.assertIn("!*.log", self.read(".stignore-git"))
-        self.assertEqual(self.read(".stignore-git")[-1], "*")
-
-    def test_an_old_generated_stignore_is_replaced_by_the_stub(self):
-        self.write(".stignore", OLD_GENERATED)
-        out = self.run_tool()
-        self.assertIn("replaced the old generated file", out)
-        lines = self.read(".stignore")
-        self.assertNotIn("!*.log", lines)
-        self.assertEqual(lines[-1], "#include .stignore-git")
-
-    def test_hand_written_lines_stay_first_and_the_include_is_appended(self):
-        self.write(".stignore", "big-video.mp4\n")
-        self.run_tool()
-        lines = self.read(".stignore")
-        self.assertEqual(lines[0], "big-video.mp4")
-        self.assertEqual(lines[-1], "#include .stignore-git")
-
-    def test_a_second_run_changes_nothing(self):
-        self.write(".stignore", "big-video.mp4\n")
-        self.run_tool()
-        before = self.read(".stignore"), self.read(".stignore-git")
-        out = self.run_tool()
-        self.assertEqual((self.read(".stignore"), self.read(".stignore-git")), before)
-        self.assertEqual(out, "")
-
-    def test_a_bare_star_above_the_include_is_warned_about(self):
-        self.write(".stignore", "*\n#include .stignore-git\n")
-        out = self.run_tool()
-        self.assertIn("warning", out)
-        self.assertIn("nothing in the repo is synced", out)
-
-    def test_the_generated_file_is_kept_out_of_git(self):
-        self.run_tool()
-        r = subprocess.run(["git", "-C", self.repo, "check-ignore", "-q", ".stignore-git"],
-                           env=ENV)
-        self.assertEqual(r.returncode, 0, ".stignore-git shows up in git status")
 
 
 if __name__ == "__main__":

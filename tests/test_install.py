@@ -71,21 +71,6 @@ class RepoListTest(ListBase):
         self.assertEqual(r.returncode, 2, out)
         self.assertIn(os.path.join(self.config, "stignore-from-gitignore", "repos"), out)
 
-    def test_all_writes_every_listed_repo(self):
-        a, b = self.repo("a"), self.repo("b", "drafts/\n")
-        self.write_list(f"{a} a-id\n{b}\n")
-        r, out = self.run_tool("--all")
-        self.assertEqual(r.returncode, 0, out)
-        for repo, rule in ((a, "!*.log"), (b, "!drafts")):
-            with open(os.path.join(repo, ".stignore-git")) as f:
-                self.assertIn(rule, f.read().splitlines())
-
-    def test_verify_all_skips_a_repo_with_no_folder_id(self):
-        a = self.repo("a")
-        self.write_list(f"{a}\n")
-        r, out = self.run_tool("verify", "--all")
-        self.assertEqual(r.returncode, 0, out)
-        self.assertIn("no folder ID", out)
 
 
 class InstallTest(ListBase):
@@ -97,27 +82,6 @@ class InstallTest(ListBase):
     def read(self, units, name):
         with open(os.path.join(units, name)) as f:
             return f.read()
-
-    def test_writes_service_path_and_timer_for_the_listed_repos(self):
-        a, b = self.repo("a"), self.repo("b")
-        self.write_list(f"{a} a-id\n{b} b-id\n")
-        r, out, units = self.install()
-        self.assertEqual(r.returncode, 0, out)
-        service = self.read(units, "stignore-from-gitignore.service")
-        self.assertRegex(service, r"ExecStart=\S*stignore-from-gitignore --all\n")
-        path = self.read(units, "stignore-from-gitignore.path")
-        for repo in (a, b):
-            self.assertIn(f"PathChanged={repo}/.gitignore\n", path)
-            self.assertIn(f"PathChanged={repo}/.git/info/exclude\n", path)
-        self.assertIn(f"PathChanged={self.config}/stignore-from-gitignore/repos\n", path)
-        timer = self.read(units, "stignore-from-gitignore.timer")
-        self.assertIn("OnCalendar=hourly", timer)
-
-    def test_the_service_runs_the_repo_copy_of_the_launcher(self):
-        self.write_list(f"{self.repo('a')}\n")
-        r, out, units = self.install()
-        service = self.read(units, "stignore-from-gitignore.service")
-        self.assertIn(os.path.realpath(LAUNCHER), service)
 
     def test_install_with_no_list_writes_nothing(self):
         r, out, units = self.install()

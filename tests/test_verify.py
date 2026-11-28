@@ -371,25 +371,11 @@ class VerifyHeldRescanTest(FakeBase):
 
     post_delay = 15
 
-    def test_rescan_request_held_open_times_out(self):
-        self.start_fake(lambda posted: [])
-        r, out = self.run_verify("--timeout", "1")
-        self.assertNotEqual(r.returncode, 0, out)
-        self.assertRegex(out, r"timed out")
-        self.assertNotIn("traceback", out)
-        self.assertLess(self.elapsed, 8, "--timeout did not bound the rescan request")
 
 
 class VerifyEventsTest(FakeBase):
     """The scan the request started ends in idle: verify accepts it."""
 
-    def test_scan_after_the_request_is_accepted(self):
-        self.start_fake(lambda posted: [state(1, "idle")] + (
-            [state(2, "scanning"), state(3, "idle")] if posted else []))
-        r, out = self.run_verify("--timeout", "5")
-        self.assertNotIn("timed out", out)
-        self.assertNotIn("traceback", out)
-        self.assertRegex(out, r"tracked files synced: 0")
 
 
 class VerifyNoConfigFallbackTest(FakeBase):

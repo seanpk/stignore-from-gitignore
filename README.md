@@ -111,7 +111,7 @@ All three should be 0, and then it exits 0. It gets the API key and address from
 
 - No test covers character classes (`[abc]`) or escapes in ignore patterns yet.
 - A re-include git cannot apply (a file inside a folder that is already excluded) stays unsynced. That is the safe direction.
-- A negated folder rule such as `!/out/keep/` keeps the whole folder with git, so a file inside it that git ignores through an earlier rule is not synced. `verify` lists it as ignored but not synced.
+- A negated folder rule such as `!/out/keep/` keeps that folder with git. The tool pins each tracked file inside it, so a file committed there syncs until the next run. A new file there that git does not ignore is synced too. `verify` lists both.
 - Changes to a `.gitignore` in a subfolder are picked up by the hourly timer, not at once.
 - `install` supports Linux with systemd only.
 
