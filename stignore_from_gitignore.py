@@ -226,7 +226,7 @@ def verify(folder, repo, timeout=120):
         print(f"verify: cannot get the API key and address from syncthing cli: {e}",
               file=sys.stderr)
         return 2
-    q = urllib.parse.quote(folder)
+    folder_q = urllib.parse.quote(folder)
 
     def api(path, method="GET"):
         req = urllib.request.Request(
@@ -236,10 +236,10 @@ def verify(folder, repo, timeout=120):
             return json.loads(body) if body.strip() else None
 
     try:
-        api(f"/rest/db/scan?folder={q}", "POST")
+        api(f"/rest/db/scan?folder={folder_q}", "POST")
         time.sleep(0.2)
         deadline = time.monotonic() + timeout
-        while api(f"/rest/db/status?folder={q}")["state"] != "idle":
+        while api(f"/rest/db/status?folder={folder_q}")["state"] != "idle":
             if time.monotonic() >= deadline:
                 print(f"verify: folder {folder} did not become idle within "
                       f"{timeout} seconds (timed out)", file=sys.stderr)
@@ -252,7 +252,7 @@ def verify(folder, repo, timeout=120):
     def indexed(p):
         # /rest/db/browse returns 500 under an ignored folder; ask per path.
         try:
-            d = api(f"/rest/db/file?folder={q}&file={urllib.parse.quote(p)}")
+            d = api(f"/rest/db/file?folder={folder_q}&file={urllib.parse.quote(p)}")
         except urllib.error.HTTPError:
             return False
         loc = d.get("local") or {}
