@@ -207,16 +207,45 @@ def tracked_but_ignored(repo):
     return ["/" + escape(p) for p in out.split("\0") if p]
 
 
+def named_kept_folder(line, base):
+    """Pathspec for the folder a negated, wildcard-free folder rule keeps."""
+    line = line.rstrip()
+    if not (line.startswith("!") and line.endswith("/")):
+        return None
+    body = line[1:].rstrip("/")
+    if not body or any(c in body for c in "*?[\\") or body.startswith("#"):
+        return None
+    rooted = "/" in body
+    body = body.lstrip("/")
+    prefix = f"{base}/" if base else ""
+    if rooted:
+        return f":(top,literal){prefix}{body}/"
+    return f":(top,glob){prefix}**/{body}/**"
+
+
+def tracked_in_kept_folders(repo, specs):
+    if not specs:
+        return []
+    out = git(repo, "ls-files", "-z", "--cached", "--", *specs)
+    return ["/" + escape(p) for p in out.split("\0") if p]
+
+
 def render(repo):
     out = [HEADER, "// Never synced"] + HARD_EXCLUDES
-    pinned = tracked_but_ignored(repo)
+    srcs = list(sources(repo))
+    specs = [sp for base, lines in srcs for line in lines
+             if (sp := named_kept_folder(line, base))]
+    pinned = list(dict.fromkeys(
+        tracked_but_ignored(repo) + tracked_in_kept_folders(repo, specs)))
     if pinned:
         out += ["", "// Tracked although an ignore rule matches them"] + pinned
     out += ["", "// From git"]
     seen = set(HARD_EXCLUDES) | set(pinned)
     never = {h.removeprefix("(?d)").lstrip("/") for h in HARD_EXCLUDES}
-    for base, lines in sources(repo):
+    for base, lines in srcs:
         for line in reversed(lines):
+            if named_kept_folder(line, base):
+                continue  # its tracked files are pinned above
             for s in translate(line, base):
                 core = s.lstrip("!").removesuffix("/**").removeprefix("/**/")
                 if core.lstrip("/") in never:
@@ -228,12 +257,16 @@ def render(repo):
     return "\n".join(out)
 
 
-def syncthing_credentials():
-    """(API key, address) from `syncthing cli`; raises on any failure."""
+def syncthing_credentials(deadline=None):
+    """(API key, address) from `syncthing cli`; raises on any failure.
+
+    Raises subprocess.TimeoutExpired when a call outlasts the deadline.
+    """
     def cli(*args):
+        left = None if deadline is None else max(0.1, deadline - time.monotonic())
         return subprocess.run(
             ["syncthing", "cli", "config", "gui", *args],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, timeout=left,
         ).stdout.strip()
 
     key = cli("apikey", "get")
@@ -350,8 +383,17 @@ def verify_lists(repo, indexed):
 def verify(folder, repo, timeout=120):
     """Compare a Syncthing folder's local index with git's sets; 0 if clean."""
     repo = os.path.abspath(os.path.expanduser(repo))
+    deadline = time.monotonic() + timeout
+
+    def timed_out():
+        print(f"verify: syncthing did not answer within {timeout:g} seconds "
+              "(timed out)", file=sys.stderr)
+        return 2
+
     try:
-        key, addr = syncthing_credentials()
+        key, addr = syncthing_credentials(deadline)
+    except subprocess.TimeoutExpired:
+        return timed_out()
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"verify: cannot get the API key and address from syncthing cli: {e}",
               file=sys.stderr)
@@ -368,7 +410,16 @@ def verify(folder, repo, timeout=120):
         print(f"verify: syncthing API failed: {e}", file=sys.stderr)
         return 2
 
-    lists = verify_lists(repo, lambda p: is_indexed(call, folder_q, p))
+    def indexed(p):
+        return is_indexed(lambda path: call(path, timeout=timeout), folder_q, p)
+
+    try:
+        lists = verify_lists(repo, indexed)
+    except OSError as e:
+        if not is_timeout(e):
+            print(f"verify: syncthing API failed: {e}", file=sys.stderr)
+            return 2
+        return timed_out()
     for name, lst in lists:
         print(f"{name}: {len(lst)}")
         for p in lst[:15]:
