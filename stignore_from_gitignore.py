@@ -623,16 +623,16 @@ def layer_stignore(repo):
         if write_if_changed(path, STUB):
             print(f"wrote {path}" + (" (replaced the old generated file)" if lines else ""))
         return
-    stripped = [l.strip() for l in lines]
+    stripped = [line.strip() for line in lines]
     if INCLUDE not in stripped:
         with open(path, "a", encoding="utf-8") as f:
             if lines[-1].strip():
                 f.write("\n")
             f.write(f"// The rules generated from git's ignore files:\n{INCLUDE}\n")
         print(f"added {INCLUDE} to the end of {path}")
-        stripped = [l.strip() for l in read_lines(path)]
+        stripped = [line.strip() for line in read_lines(path)]
     before = stripped[:stripped.index(INCLUDE)]
-    if any(l in ("*", "**", "/*", "/**") for l in before):
+    if any(line in ("*", "**", "/*", "/**") for line in before):
         print(f"warning: {path} has a bare \"*\" line above {INCLUDE}: "
               "Syncthing stops at the first match, so the generated rules never "
               "apply and nothing in the repo is synced", file=sys.stderr)
