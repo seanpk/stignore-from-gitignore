@@ -173,6 +173,22 @@ class VerifyTest(VerifyBase):
         self.assertIn("draft.txt", r.stdout)
 
 
+    def test_git_ignored_file_under_node_modules_is_not_listed_and_exits_0(self):
+        self.make_repo()
+        # Ignore node_modules/ in git; the generator never syncs it.
+        with open(os.path.join(self.repo, ".gitignore"), "a", encoding="utf-8") as f:
+            f.write("node_modules/\n")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-m", "ignore node_modules")
+        self.write("node_modules/pkg/index.js", "x")
+        self.generated_stignore()
+        self.add_folder()
+        r = self.verify()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.count(r.stdout, "ignored but NOT synced"), 0)
+        self.assertNotIn("node_modules", r.stdout)
+
+
 class VerifyUsageTest(unittest.TestCase):
     def test_missing_arguments_exit_nonzero_without_traceback(self):
         r = subprocess.run(
