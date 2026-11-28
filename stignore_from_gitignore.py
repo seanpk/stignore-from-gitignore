@@ -242,10 +242,10 @@ def rescan_and_wait(call, folder_q, folder, timeout):
         time.sleep(0.2)
 
 
-def is_indexed(call, folder_q, p):
+def is_indexed(call, folder_q, path):
     # /rest/db/browse returns 500 under an ignored folder; ask per path.
     try:
-        info = call(f"/rest/db/file?folder={folder_q}&file={urllib.parse.quote(p)}")
+        info = call(f"/rest/db/file?folder={folder_q}&file={urllib.parse.quote(path)}")
     except urllib.error.HTTPError:
         return False
     loc = info.get("local") or {}
@@ -254,14 +254,14 @@ def is_indexed(call, folder_q, p):
             and not loc.get("ignored") and not loc.get("invalid"))
 
 
-def never_synced(p):
-    for h in HARD_EXCLUDES:
-        pat = h.removeprefix("(?d)")
+def never_synced(path):
+    for exclude in HARD_EXCLUDES:
+        pat = exclude.removeprefix("(?d)")
         if pat.startswith("/"):
             pat = pat.lstrip("/")
-            if p == pat or p.startswith(pat + "/"):
+            if path == pat or path.startswith(pat + "/"):
                 return True
-        elif any(fnmatch.fnmatchcase(part, pat) for part in p.split("/")):
+        elif any(fnmatch.fnmatchcase(part, pat) for part in path.split("/")):
             return True
     return False
 
