@@ -17,10 +17,14 @@ worktrees, node_modules, Python caches) are never synced; see HARD_EXCLUDES.
 Usage:
   stignore-from-gitignore REPO...          write REPO/.stignore
   stignore-from-gitignore --stdout REPO    print it instead
+  stignore-from-gitignore verify FOLDER_ID REPO [--timeout SECONDS]
+                                           compare Syncthing's index with git
 """
 
+import datetime
 import fnmatch
 import json
+import math
 import os
 import re
 import subprocess
@@ -189,6 +193,24 @@ def render(repo):
     return "\n".join(out)
 
 
+def idle_since(status, asked):
+    """True when the folder is idle and became so after time `asked`."""
+    if status.get("state") != "idle":
+        return False
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$",
+                 str(status.get("stateChanged", "")))
+    if not m:
+        return False
+    zone = "+00:00" if m.group(3) == "Z" else m.group(3)
+    try:
+        changed = datetime.datetime.fromisoformat(
+            m.group(1) + (m.group(2) or "")[:7] + zone)
+    except ValueError:
+        return False
+    # Syncthing may report whole seconds only: compare at that resolution.
+    return changed.timestamp() >= math.floor(asked)
+
+
 def verify(folder, repo, timeout=120):
     """Compare a Syncthing folder's local index with git's sets; 0 if clean."""
     repo = os.path.abspath(os.path.expanduser(repo))
@@ -199,30 +221,12 @@ def verify(folder, repo, timeout=120):
             check=True, capture_output=True, text=True,
         ).stdout.strip()
 
-    def from_config_file():
-        # `syncthing cli` reads the config over the REST API itself; when that
-        # answers nothing useful, read the same two values from config.xml.
-        lines = subprocess.run(
-            ["syncthing", "paths"], check=True, capture_output=True, text=True,
-        ).stdout.splitlines()
-        path = next(lines[i + 1].strip() for i, ln in enumerate(lines)
-                    if ln.startswith("Configuration file") and i + 1 < len(lines))
-        with open(path, encoding="utf-8") as f:
-            xml = f.read()
-        gui = re.search(r"<gui[^>]*>(.*?)</gui>", xml, re.S).group(1)
-        return (re.search(r"<apikey>([^<]*)</apikey>", gui).group(1),
-                re.search(r"<address>([^<]*)</address>", gui).group(1))
-
     try:
-        try:
-            key = cli("apikey", "get")
-            addr = cli("raw-address", "get")
-        except (OSError, subprocess.CalledProcessError):
-            key = addr = ""
+        key = cli("apikey", "get")
+        addr = cli("raw-address", "get")
         if not key or not addr:
-            key, addr = from_config_file()
-    except (OSError, StopIteration, AttributeError,
-            subprocess.CalledProcessError) as e:
+            raise ValueError("syncthing cli returned no API key or address")
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"verify: cannot get the API key and address from syncthing cli: {e}",
               file=sys.stderr)
         return 2
@@ -236,10 +240,11 @@ def verify(folder, repo, timeout=120):
             return json.loads(body) if body.strip() else None
 
     try:
+        asked = time.time()
         api(f"/rest/db/scan?folder={folder_q}", "POST")
         time.sleep(0.2)
         deadline = time.monotonic() + timeout
-        while api(f"/rest/db/status?folder={folder_q}")["state"] != "idle":
+        while not idle_since(api(f"/rest/db/status?folder={folder_q}"), asked):
             if time.monotonic() >= deadline:
                 print(f"verify: folder {folder} did not become idle within "
                       f"{timeout} seconds (timed out)", file=sys.stderr)
@@ -300,9 +305,12 @@ def main(argv):
             try:
                 timeout = float(args[i + 1])
             except (IndexError, ValueError):
-                args = []
-            else:
-                del args[i:i + 2]
+                timeout = float("nan")
+            if not (math.isfinite(timeout) and timeout > 0):
+                print("verify: --timeout needs a positive number of seconds",
+                      file=sys.stderr)
+                return 2
+            del args[i:i + 2]
         if len(args) != 2:
             print("usage: stignore-from-gitignore verify FOLDER_ID REPO "
                   "[--timeout SECONDS]", file=sys.stderr)
