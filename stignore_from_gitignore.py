@@ -17,14 +17,29 @@ worktrees, node_modules, Python caches) are never synced; see HARD_EXCLUDES.
 Usage:
   stignore-from-gitignore REPO...          write REPO/.stignore
   stignore-from-gitignore --stdout REPO    print it instead
+  stignore-from-gitignore --all            write it for every repo in the list
   stignore-from-gitignore verify FOLDER_ID REPO [--timeout SECONDS]
                                            compare Syncthing's index with git
+  stignore-from-gitignore verify --all [--timeout SECONDS]
+                                           verify every listed repo with a folder ID
+  stignore-from-gitignore install [--unit-dir DIR] [--no-enable]
+                                           keep the listed repos current (Linux:
+                                           systemd user units)
+
+The repo list is $XDG_CONFIG_HOME/stignore-from-gitignore/repos (by default
+~/.config/stignore-from-gitignore/repos): one repo per line, optionally
+followed by its Syncthing folder ID. Lines starting with # are comments.
+
+  ~/Work/notes          notes-folder-id
+  "~/Work/with space"   another-id
 """
 
 import fnmatch
 import json
 import math
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -339,7 +354,172 @@ def verify(folder, repo, timeout=120):
     return 1 if any(lst for _, lst in lists) else 0
 
 
+UNIT = "stignore-from-gitignore"
+
+
+def config_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "stignore-from-gitignore", "repos")
+
+
+def read_repo_list(path=None):
+    """[(repo, folder_id or None)] from the repo list; [] if there is none."""
+    path = path or config_path()
+    out = []
+    for n, line in enumerate(read_lines(path), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            parts = shlex.split(line)
+        except ValueError as e:
+            raise ValueError(f"{path}:{n}: {e}") from None
+        if len(parts) > 2:
+            raise ValueError(f"{path}:{n}: expected REPO [FOLDER_ID], got {line!r}")
+        repo = os.path.abspath(os.path.expanduser(parts[0]))
+        out.append((repo, parts[1] if len(parts) == 2 else None))
+    return out
+
+
+def listed_repos():
+    """The repo list, or None after saying why it is empty."""
+    try:
+        repos = read_repo_list()
+    except ValueError as e:
+        print(f"stignore-from-gitignore: {e}", file=sys.stderr)
+        return None
+    if not repos:
+        print(f"stignore-from-gitignore: no repos listed in {config_path()}",
+              file=sys.stderr)
+        return None
+    return repos
+
+
+def watched_files(repo):
+    """The ignore files whose change should regenerate this repo at once."""
+    files = [os.path.join(repo, ".gitignore")]
+    try:
+        git_dir = git(repo, "rev-parse", "--git-common-dir").strip()
+        files.append(os.path.join(repo, git_dir, "info", "exclude"))
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return [os.path.normpath(f) for f in files]
+
+
+def global_excludes_file():
+    try:
+        out = subprocess.run(["git", "config", "--global", "--path", "core.excludesFile"],
+                             capture_output=True, text=True).stdout.strip()
+    except OSError:
+        out = ""
+    if out:
+        return os.path.expanduser(out)
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(xdg, "git", "ignore")
+
+
+def launcher_path():
+    return os.path.join(os.path.dirname(os.path.realpath(__file__)), UNIT)
+
+
+def systemd_units(repos):
+    """{file name: text} for the service, path and timer user units."""
+    watch = []
+    for repo, _ in repos:
+        watch += watched_files(repo)
+    watch += [global_excludes_file(), config_path()]
+    watch = list(dict.fromkeys(watch))
+    return {
+        f"{UNIT}.service": (
+            "[Unit]\n"
+            "Description=Regenerate Syncthing .stignore files from git ignore rules\n"
+            "\n[Service]\nType=oneshot\n"
+            f"ExecStart={shlex.quote(launcher_path())} --all\n"),
+        f"{UNIT}.path": (
+            "[Unit]\n"
+            "Description=Regenerate Syncthing .stignore when git ignore rules change\n"
+            "\n[Path]\n"
+            + "".join(f"PathChanged={f}\n" for f in watch)
+            + "\n[Install]\nWantedBy=default.target\n"),
+        f"{UNIT}.timer": (
+            "[Unit]\n"
+            "Description=Regenerate Syncthing .stignore hourly "
+            "(catches subfolder .gitignore files and newly tracked files)\n"
+            "\n[Timer]\nOnStartupSec=2min\nOnCalendar=hourly\n"
+            "\n[Install]\nWantedBy=timers.target\n"),
+    }
+
+
+def install(argv):
+    unit_dir, enable = None, True
+    args = list(argv)
+    if "--no-enable" in args:
+        args.remove("--no-enable")
+        enable = False
+    if "--unit-dir" in args:
+        i = args.index("--unit-dir")
+        if i + 1 >= len(args):
+            print("install: --unit-dir needs a directory", file=sys.stderr)
+            return 2
+        unit_dir = args[i + 1]
+        del args[i:i + 2]
+    if args:
+        print("usage: stignore-from-gitignore install [--unit-dir DIR] [--no-enable]",
+              file=sys.stderr)
+        return 2
+    if not sys.platform.startswith("linux"):
+        print(f"install: only Linux (systemd) is supported so far, not {sys.platform}.\n"
+              "Run `stignore-from-gitignore --all` from your own scheduler instead.",
+              file=sys.stderr)
+        return 2
+    repos = listed_repos()
+    if repos is None:
+        return 2
+    unit_dir = unit_dir or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+        "systemd", "user")
+    os.makedirs(unit_dir, exist_ok=True)
+    for name, text in systemd_units(repos).items():
+        path = os.path.join(unit_dir, name)
+        if read_lines(path) != text.splitlines():
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            print(f"wrote {path}")
+    if not enable:
+        return 0
+    if not shutil.which("systemctl"):
+        print("install: systemctl not found; the units are written but not enabled",
+              file=sys.stderr)
+        return 2
+    for cmd in (["daemon-reload"],
+                ["enable", "--now", f"{UNIT}.path", f"{UNIT}.timer"],
+                ["start", f"{UNIT}.service"]):
+        r = subprocess.run(["systemctl", "--user", *cmd], capture_output=True, text=True)
+        if r.returncode:
+            print(f"install: systemctl --user {' '.join(cmd)} failed: {r.stderr.strip()}",
+                  file=sys.stderr)
+            return 2
+    print(f"enabled {UNIT}.path and {UNIT}.timer for {len(repos)} repo(s)")
+    return 0
+
+
+def verify_all(timeout):
+    repos = listed_repos()
+    if repos is None:
+        return 2
+    worst = 0
+    for repo, folder in repos:
+        if not folder:
+            print(f"== {repo}: no folder ID in the list, skipped")
+            continue
+        print(f"== {folder} {repo}")
+        worst = max(worst, verify(folder, repo, timeout))
+    return worst
+
+
 def main(argv):
+    if argv and argv[0] == "install":
+        return install(argv[1:])
     if argv and argv[0] == "verify":
         args, timeout = argv[1:], 120.0
         if "--timeout" in args:
@@ -353,6 +533,8 @@ def main(argv):
                       file=sys.stderr)
                 return 2
             del args[i:i + 2]
+        if args == ["--all"]:
+            return verify_all(timeout)
         if len(args) != 2:
             print("usage: stignore-from-gitignore verify FOLDER_ID REPO "
                   "[--timeout SECONDS]", file=sys.stderr)
@@ -360,6 +542,11 @@ def main(argv):
         return verify(args[0], args[1], timeout)
     to_stdout = "--stdout" in argv
     repos = [a for a in argv if a != "--stdout"]
+    if repos == ["--all"]:
+        listed = listed_repos()
+        if listed is None:
+            return 2
+        repos = [r for r, _ in listed]
     if not repos:
         print(__doc__.strip(), file=sys.stderr)
         return 2
