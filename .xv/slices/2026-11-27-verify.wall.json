@@ -1,12 +1,12 @@
 {
  "assertions": {
   "tests/test_render.py": 12,
-  "tests/test_verify.py": 34
+  "tests/test_verify.py": 39
  },
- "commit": "54a92ded8a5ad33f76db56357589c63c1f695472",
+ "commit": "815cead5b8edf10a6e3c916a4d39e10b677875b9",
  "files": {
   "tests/test_render.py": "184db27b5328410b54f8e9a36223339c3d4b8d0633a3f7723e51807011737961",
-  "tests/test_verify.py": "dfabd1c709721fec0a1f26be229e4f7b998e7f6456e8251558e2b248236933a5"
+  "tests/test_verify.py": "1194ccd10c3e200e2caa752570a04420b60ab304e49a64c6f3331e8df599717f"
  },
  "slice": "2026-11-27-verify"
 }

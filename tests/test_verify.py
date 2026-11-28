@@ -5,6 +5,7 @@ Each test drives the real launcher against a real throwaway Syncthing
 numbers come from the scenario and from the files the test creates.
 """
 
+import http.server
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -218,6 +220,69 @@ class VerifyTest(VerifyBase):
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.count(r.stdout, "untracked (not ignored) synced"), 2)
         self.assertIn("late.txt", r.stdout)
+
+
+class VerifyTimeoutTest(unittest.TestCase):
+    """A real Syncthing can not be held non-idle, so this one uses a fake
+    that accepts the rescan and then always reports `scanning`."""
+
+    def test_folder_never_idle_says_so_and_exits_nonzero(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        home = os.path.join(tmp, "home")
+        repo = os.path.join(tmp, "repo")
+        os.makedirs(repo)
+        env = dict(os.environ, STHOMEDIR=home, STNODEFAULTFOLDER="1")
+        subprocess.run(["syncthing", "generate", "--home", home],
+                       check=True, capture_output=True, env=env)
+        git(repo, "init")
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _send(self, body):
+                data = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self):
+                seen.append(("POST", self.path))
+                self._send({})
+
+            def do_GET(self):
+                seen.append(("GET", self.path))
+                self._send({"state": "scanning"})
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        cfg = os.path.join(home, "config.xml")
+        with open(cfg, encoding="utf-8") as f:
+            xml = f.read()
+        xml = re.sub(r"(<gui[^>]*>\s*<address>)[^<]*(</address>)",
+                     rf"\g<1>127.0.0.1:{server.server_address[1]}\g<2>", xml)
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write(xml)
+
+        start = time.time()
+        r = subprocess.run(
+            [sys.executable, LAUNCHER, "verify", FOLDER, repo, "--timeout", "1"],
+            capture_output=True, text=True, env=env, timeout=60,
+        )
+        elapsed = time.time() - start
+        out = (r.stdout + r.stderr).lower()
+        self.assertTrue(any(m == "POST" and "/rest/db/scan" in p for m, p in seen),
+                        f"no rescan asked: {seen}")
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertRegex(out, r"timed out|timeout|did not become idle")
+        self.assertNotIn("traceback", out)
+        self.assertLess(elapsed, 30, "--timeout 1 was not honoured")
 
 
 class VerifyUsageTest(unittest.TestCase):
