@@ -135,9 +135,12 @@ def translate(line, base):
     line = line.rstrip("/")
     if not line:
         return []
-    # A negated directory-only rule only lets git look inside a directory.
-    # Syncthing always looks inside when "!" rules exist, so it adds nothing.
-    if negate and dir_only:
+    # A negated directory-only rule with a wildcard ("!*/", in the allow-list
+    # style) only lets git look inside folders, and Syncthing always looks
+    # inside when "!" rules exist, so it adds nothing. One that names a folder
+    # ("!/out/keep/") gives that folder back to git: it falls through to the
+    # exclude below, and Syncthing's match covers everything inside it.
+    if negate and dir_only and any(c in line for c in "*?["):
         return []
 
     if line.startswith("**/"):

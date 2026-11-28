@@ -21,8 +21,11 @@ class TranslateTest(unittest.TestCase):
     def test_negation_becomes_exclude(self):
         self.assertEqual(sfg.translate("!keep.log", ""), ["keep.log"])
 
-    def test_negated_directory_only_rule_is_dropped(self):
-        self.assertEqual(sfg.translate("!dir/", ""), [])
+    def test_negated_wildcard_directory_rule_is_dropped(self):
+        self.assertEqual(sfg.translate("!*/", ""), [])
+
+    def test_negated_named_directory_rule_becomes_an_exclude(self):
+        self.assertEqual(sfg.translate("!/out/keep/", ""), ["/out/keep"])
 
     def test_rooted_pattern_in_subfolder(self):
         self.assertEqual(
