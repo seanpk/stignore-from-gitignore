@@ -20,8 +20,13 @@ Usage:
 """
 
 import os
+import json
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 # Never synced, whatever git says. Checked first. (?d) lets Syncthing delete
 # these when it removes a directory that holds them.
@@ -182,7 +187,90 @@ def render(repo):
     return "\n".join(out)
 
 
+def verify(folder, repo):
+    """Compare a Syncthing folder's local index with git's sets; 0 if clean."""
+    repo = os.path.abspath(os.path.expanduser(repo))
+
+    def cli(*args):
+        return subprocess.run(
+            ["syncthing", "cli", "config", "gui", *args],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    try:
+        key = cli("apikey", "get")
+        addr = cli("raw-address", "get")
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"verify: cannot get the API key and address from syncthing cli: {e}",
+              file=sys.stderr)
+        return 2
+    q = urllib.parse.quote(folder)
+
+    def api(path, method="GET"):
+        req = urllib.request.Request(
+            f"http://{addr}{path}", method=method, headers={"X-API-Key": key})
+        with urllib.request.urlopen(req) as r:
+            body = r.read()
+            return json.loads(body) if body.strip() else None
+
+    try:
+        api(f"/rest/db/scan?folder={q}", "POST")
+        time.sleep(0.2)
+        for _ in range(600):
+            if api(f"/rest/db/status?folder={q}")["state"] == "idle":
+                break
+            time.sleep(0.5)
+    except OSError as e:  # URLError and HTTPError are OSErrors
+        print(f"verify: syncthing API failed: {e}", file=sys.stderr)
+        return 2
+
+    def indexed(p):
+        # /rest/db/browse returns 500 under an ignored folder; ask per path.
+        try:
+            d = api(f"/rest/db/file?folder={q}&file={urllib.parse.quote(p)}")
+        except urllib.error.HTTPError:
+            return False
+        loc = d.get("local") or {}
+        # A local record with an empty modifiedBy is not an indexed file.
+        return (bool(loc.get("modifiedBy")) and not loc.get("deleted")
+                and not loc.get("ignored") and not loc.get("invalid"))
+
+    def files(*args):
+        return {p for p in git(repo, *args).split("\0") if p}
+
+    ignored = files("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    tracked = files("ls-files", "-z")
+    untracked = files("ls-files", "-z", "--others", "--exclude-standard")
+
+    never = {h.removeprefix("(?d)").lstrip("/") for h in HARD_EXCLUDES}
+
+    def never_synced(p):
+        return (any(part in never for part in p.split("/"))
+                or p.startswith((".claude/worktrees/", ".xv/worktrees/"))
+                or p.endswith(".pyc"))
+
+    expected = {p for p in ignored if not never_synced(p)}
+    found = {p for p in ignored | tracked | untracked if indexed(p)}
+    lists = [
+        ("TRACKED FILES SYNCED", sorted(found & tracked)),
+        ("untracked (not ignored) synced", sorted(found & untracked)),
+        ("ignored but NOT synced", sorted(expected - found)),
+        ("synced, unknown to git", sorted(found - ignored - tracked - untracked)),
+    ]
+    for name, lst in lists:
+        print(f"{name}: {len(lst)}")
+        for p in lst[:15]:
+            print("   ", p)
+    return 1 if any(lst for _, lst in lists[:3]) else 0
+
+
 def main(argv):
+    if argv and argv[0] == "verify":
+        if len(argv) != 3:
+            print("usage: stignore-from-gitignore verify FOLDER_ID REPO",
+                  file=sys.stderr)
+            return 2
+        return verify(argv[1], argv[2])
     to_stdout = "--stdout" in argv
     repos = [a for a in argv if a != "--stdout"]
     if not repos:
