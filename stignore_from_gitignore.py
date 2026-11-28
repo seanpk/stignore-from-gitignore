@@ -19,8 +19,8 @@ Usage:
   stignore-from-gitignore --stdout REPO    print it instead
 """
 
-import os
 import json
+import os
 import subprocess
 import sys
 import time
