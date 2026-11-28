@@ -21,12 +21,10 @@ Usage:
                                            compare Syncthing's index with git
 """
 
-import datetime
 import fnmatch
 import json
 import math
 import os
-import re
 import subprocess
 import sys
 import time
@@ -193,103 +191,122 @@ def render(repo):
     return "\n".join(out)
 
 
-def idle_since(status, asked):
-    """True when the folder is idle and became so after time `asked`."""
-    if status.get("state") != "idle":
-        return False
-    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$",
-                 str(status.get("stateChanged", "")))
-    if not m:
-        return False
-    zone = "+00:00" if m.group(3) == "Z" else m.group(3)
-    try:
-        changed = datetime.datetime.fromisoformat(
-            m.group(1) + (m.group(2) or "")[:7] + zone)
-    except ValueError:
-        return False
-    # Syncthing may report whole seconds only: compare at that resolution.
-    return changed.timestamp() >= math.floor(asked)
-
-
-def verify(folder, repo, timeout=120):
-    """Compare a Syncthing folder's local index with git's sets; 0 if clean."""
-    repo = os.path.abspath(os.path.expanduser(repo))
-
+def syncthing_credentials():
+    """(API key, address) from `syncthing cli`; raises on any failure."""
     def cli(*args):
         return subprocess.run(
             ["syncthing", "cli", "config", "gui", *args],
             check=True, capture_output=True, text=True,
         ).stdout.strip()
 
+    key = cli("apikey", "get")
+    addr = cli("raw-address", "get")
+    if not key or not addr:
+        raise ValueError("syncthing cli returned no API key or address")
+    return key, addr
+
+
+def api_call(addr, key, path, method="GET"):
+    req = urllib.request.Request(
+        f"http://{addr}{path}", method=method, headers={"X-API-Key": key})
+    with urllib.request.urlopen(req) as r:
+        body = r.read()
+        return json.loads(body) if body.strip() else None
+
+
+def rescan_and_wait(call, folder_q, folder, timeout):
+    """Ask for a rescan and wait for idle; True on success, False on timeout."""
+    # Syncthing's stateChanged has whole-second resolution, so the status
+    # cannot tell our scan's idle from an earlier one: follow the StateChanged
+    # events that come after the request instead.
+    events = "/rest/events?events=StateChanged&timeout=1"
+    last = call(f"{events}&limit=1")
+    since = last[-1]["id"] if isinstance(last, list) and last else 0
+    call(f"/rest/db/scan?folder={folder_q}", "POST")
+    deadline = time.monotonic() + timeout
+    scanned = False
+    while True:
+        batch = call(f"{events}&since={since}")
+        for ev in batch if isinstance(batch, list) else []:
+            since = ev["id"]
+            data = ev.get("data") or {}
+            if data.get("folder") != folder:
+                continue
+            scanned = scanned or data.get("to") == "scanning"
+            if scanned and data.get("to") == "idle":
+                return True
+        if time.monotonic() >= deadline:
+            print(f"verify: folder {folder} did not become idle within "
+                  f"{timeout} seconds (timed out)", file=sys.stderr)
+            return False
+        time.sleep(0.2)
+
+
+def is_indexed(call, folder_q, p):
+    # /rest/db/browse returns 500 under an ignored folder; ask per path.
     try:
-        key = cli("apikey", "get")
-        addr = cli("raw-address", "get")
-        if not key or not addr:
-            raise ValueError("syncthing cli returned no API key or address")
+        info = call(f"/rest/db/file?folder={folder_q}&file={urllib.parse.quote(p)}")
+    except urllib.error.HTTPError:
+        return False
+    loc = info.get("local") or {}
+    # A local record with an empty modifiedBy is not an indexed file.
+    return (bool(loc.get("modifiedBy")) and not loc.get("deleted")
+            and not loc.get("ignored") and not loc.get("invalid"))
+
+
+def never_synced(p):
+    for h in HARD_EXCLUDES:
+        pat = h.removeprefix("(?d)")
+        if pat.startswith("/"):
+            pat = pat.lstrip("/")
+            if p == pat or p.startswith(pat + "/"):
+                return True
+        elif any(fnmatch.fnmatchcase(part, pat) for part in p.split("/")):
+            return True
+    return False
+
+
+def git_files(repo, *args):
+    return {p for p in git(repo, *args).split("\0") if p}
+
+
+def verify_lists(repo, indexed):
+    """The three (title, paths) lists comparing git's sets with the index."""
+    ignored = git_files(repo, "ls-files", "-z", "--others", "--ignored",
+                        "--exclude-standard")
+    tracked = git_files(repo, "ls-files", "-z")
+    untracked = git_files(repo, "ls-files", "-z", "--others", "--exclude-standard")
+    expected = {p for p in ignored if not never_synced(p)}
+    found = {p for p in ignored | tracked | untracked if indexed(p)}
+    return [
+        ("TRACKED FILES SYNCED", sorted(found & tracked)),
+        ("untracked (not ignored) synced", sorted(found & untracked)),
+        ("ignored but NOT synced", sorted(expected - found)),
+    ]
+
+
+def verify(folder, repo, timeout=120):
+    """Compare a Syncthing folder's local index with git's sets; 0 if clean."""
+    repo = os.path.abspath(os.path.expanduser(repo))
+    try:
+        key, addr = syncthing_credentials()
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"verify: cannot get the API key and address from syncthing cli: {e}",
               file=sys.stderr)
         return 2
     folder_q = urllib.parse.quote(folder)
 
-    def api(path, method="GET"):
-        req = urllib.request.Request(
-            f"http://{addr}{path}", method=method, headers={"X-API-Key": key})
-        with urllib.request.urlopen(req) as r:
-            body = r.read()
-            return json.loads(body) if body.strip() else None
+    def call(path, method="GET"):
+        return api_call(addr, key, path, method)
 
     try:
-        asked = time.time()
-        api(f"/rest/db/scan?folder={folder_q}", "POST")
-        time.sleep(0.2)
-        deadline = time.monotonic() + timeout
-        while not idle_since(api(f"/rest/db/status?folder={folder_q}"), asked):
-            if time.monotonic() >= deadline:
-                print(f"verify: folder {folder} did not become idle within "
-                      f"{timeout} seconds (timed out)", file=sys.stderr)
-                return 2
-            time.sleep(0.5)
+        if not rescan_and_wait(call, folder_q, folder, timeout):
+            return 2
     except OSError as e:  # URLError and HTTPError are OSErrors
         print(f"verify: syncthing API failed: {e}", file=sys.stderr)
         return 2
 
-    def indexed(p):
-        # /rest/db/browse returns 500 under an ignored folder; ask per path.
-        try:
-            info = api(f"/rest/db/file?folder={folder_q}&file={urllib.parse.quote(p)}")
-        except urllib.error.HTTPError:
-            return False
-        loc = info.get("local") or {}
-        # A local record with an empty modifiedBy is not an indexed file.
-        return (bool(loc.get("modifiedBy")) and not loc.get("deleted")
-                and not loc.get("ignored") and not loc.get("invalid"))
-
-    def files(*args):
-        return {p for p in git(repo, *args).split("\0") if p}
-
-    ignored = files("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
-    tracked = files("ls-files", "-z")
-    untracked = files("ls-files", "-z", "--others", "--exclude-standard")
-
-    def never_synced(p):
-        for h in HARD_EXCLUDES:
-            pat = h.removeprefix("(?d)")
-            if pat.startswith("/"):
-                pat = pat.lstrip("/")
-                if p == pat or p.startswith(pat + "/"):
-                    return True
-            elif any(fnmatch.fnmatchcase(part, pat) for part in p.split("/")):
-                return True
-        return False
-
-    expected = {p for p in ignored if not never_synced(p)}
-    found = {p for p in ignored | tracked | untracked if indexed(p)}
-    lists = [
-        ("TRACKED FILES SYNCED", sorted(found & tracked)),
-        ("untracked (not ignored) synced", sorted(found & untracked)),
-        ("ignored but NOT synced", sorted(expected - found)),
-    ]
+    lists = verify_lists(repo, lambda p: is_indexed(call, folder_q, p))
     for name, lst in lists:
         print(f"{name}: {len(lst)}")
         for p in lst[:15]:
