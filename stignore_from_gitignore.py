@@ -90,6 +90,10 @@ STUB = f"""\
 """
 
 
+def xdg_config_home():
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+
+
 def git(repo, *args):
     return subprocess.run(
         ["git", "-C", repo, *args], check=True, capture_output=True, text=True
@@ -189,8 +193,7 @@ def sources(repo):
     try:
         global_file = git(repo, "config", "--path", "core.excludesFile").strip()
     except subprocess.CalledProcessError:
-        xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-        global_file = os.path.join(xdg, "git", "ignore")
+        global_file = os.path.join(xdg_config_home(), "git", "ignore")
     yield "", read_lines(os.path.expanduser(global_file))
 
 
@@ -377,8 +380,7 @@ UNIT = "stignore-from-gitignore"
 
 
 def config_path():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "stignore-from-gitignore", "repos")
+    return os.path.join(xdg_config_home(), "stignore-from-gitignore", "repos")
 
 
 def read_repo_list(path=None):
@@ -433,8 +435,7 @@ def global_excludes_file():
         out = ""
     if out:
         return os.path.expanduser(out)
-    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(xdg, "git", "ignore")
+    return os.path.join(xdg_config_home(), "git", "ignore")
 
 
 def launcher_path():
@@ -494,9 +495,7 @@ def install(argv):
     repos = listed_repos()
     if repos is None:
         return 2
-    unit_dir = unit_dir or os.path.join(
-        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-        "systemd", "user")
+    unit_dir = unit_dir or os.path.join(xdg_config_home(), "systemd", "user")
     os.makedirs(unit_dir, exist_ok=True)
     for name, text in systemd_units(repos).items():
         path = os.path.join(unit_dir, name)
