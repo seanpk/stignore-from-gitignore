@@ -25,5 +25,5 @@ Anyone with a git repo that ignores files that give useful context for work in t
   It is for one person's own machines.
 - It never syncs tracked files.
   Git owns them.
-- It never syncs `.git`, agent worktrees, or `node_modules`.
+- It never syncs `.git`, worktrees, or machine-specific files, such as `node_modules`, Python caches, `.venv`, `.DS_Store`, and Office lock files.
 - It is not a hub for a whole Syncthing cluster.
