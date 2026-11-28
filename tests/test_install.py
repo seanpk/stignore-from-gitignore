@@ -77,7 +77,7 @@ class RepoListTest(ListBase):
         r, out = self.run_tool("--all")
         self.assertEqual(r.returncode, 0, out)
         for repo, rule in ((a, "!*.log"), (b, "!drafts")):
-            with open(os.path.join(repo, ".stignore")) as f:
+            with open(os.path.join(repo, ".stignore-git")) as f:
                 self.assertIn(rule, f.read().splitlines())
 
     def test_verify_all_skips_a_repo_with_no_folder_id(self):
