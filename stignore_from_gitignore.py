@@ -19,8 +19,10 @@ Usage:
   stignore-from-gitignore --stdout REPO    print it instead
 """
 
+import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -187,7 +189,7 @@ def render(repo):
     return "\n".join(out)
 
 
-def verify(folder, repo):
+def verify(folder, repo, timeout=120):
     """Compare a Syncthing folder's local index with git's sets; 0 if clean."""
     repo = os.path.abspath(os.path.expanduser(repo))
 
@@ -197,10 +199,30 @@ def verify(folder, repo):
             check=True, capture_output=True, text=True,
         ).stdout.strip()
 
+    def from_config_file():
+        # `syncthing cli` reads the config over the REST API itself; when that
+        # answers nothing useful, read the same two values from config.xml.
+        lines = subprocess.run(
+            ["syncthing", "paths"], check=True, capture_output=True, text=True,
+        ).stdout.splitlines()
+        path = next(lines[i + 1].strip() for i, ln in enumerate(lines)
+                    if ln.startswith("Configuration file") and i + 1 < len(lines))
+        with open(path, encoding="utf-8") as f:
+            xml = f.read()
+        gui = re.search(r"<gui[^>]*>(.*?)</gui>", xml, re.S).group(1)
+        return (re.search(r"<apikey>([^<]*)</apikey>", gui).group(1),
+                re.search(r"<address>([^<]*)</address>", gui).group(1))
+
     try:
-        key = cli("apikey", "get")
-        addr = cli("raw-address", "get")
-    except (OSError, subprocess.CalledProcessError) as e:
+        try:
+            key = cli("apikey", "get")
+            addr = cli("raw-address", "get")
+        except (OSError, subprocess.CalledProcessError):
+            key = addr = ""
+        if not key or not addr:
+            key, addr = from_config_file()
+    except (OSError, StopIteration, AttributeError,
+            subprocess.CalledProcessError) as e:
         print(f"verify: cannot get the API key and address from syncthing cli: {e}",
               file=sys.stderr)
         return 2
@@ -216,9 +238,12 @@ def verify(folder, repo):
     try:
         api(f"/rest/db/scan?folder={q}", "POST")
         time.sleep(0.2)
-        for _ in range(600):
-            if api(f"/rest/db/status?folder={q}")["state"] == "idle":
-                break
+        deadline = time.monotonic() + timeout
+        while api(f"/rest/db/status?folder={q}")["state"] != "idle":
+            if time.monotonic() >= deadline:
+                print(f"verify: folder {folder} did not become idle within "
+                      f"{timeout} seconds (timed out)", file=sys.stderr)
+                return 2
             time.sleep(0.5)
     except OSError as e:  # URLError and HTTPError are OSErrors
         print(f"verify: syncthing API failed: {e}", file=sys.stderr)
@@ -242,12 +267,16 @@ def verify(folder, repo):
     tracked = files("ls-files", "-z")
     untracked = files("ls-files", "-z", "--others", "--exclude-standard")
 
-    never = {h.removeprefix("(?d)").lstrip("/") for h in HARD_EXCLUDES}
-
     def never_synced(p):
-        return (any(part in never for part in p.split("/"))
-                or p.startswith((".claude/worktrees/", ".xv/worktrees/"))
-                or p.endswith(".pyc"))
+        for h in HARD_EXCLUDES:
+            pat = h.removeprefix("(?d)")
+            if pat.startswith("/"):
+                pat = pat.lstrip("/")
+                if p == pat or p.startswith(pat + "/"):
+                    return True
+            elif any(fnmatch.fnmatchcase(part, pat) for part in p.split("/")):
+                return True
+        return False
 
     expected = {p for p in ignored if not never_synced(p)}
     found = {p for p in ignored | tracked | untracked if indexed(p)}
@@ -255,22 +284,30 @@ def verify(folder, repo):
         ("TRACKED FILES SYNCED", sorted(found & tracked)),
         ("untracked (not ignored) synced", sorted(found & untracked)),
         ("ignored but NOT synced", sorted(expected - found)),
-        ("synced, unknown to git", sorted(found - ignored - tracked - untracked)),
     ]
     for name, lst in lists:
         print(f"{name}: {len(lst)}")
         for p in lst[:15]:
             print("   ", p)
-    return 1 if any(lst for _, lst in lists[:3]) else 0
+    return 1 if any(lst for _, lst in lists) else 0
 
 
 def main(argv):
     if argv and argv[0] == "verify":
-        if len(argv) != 3:
-            print("usage: stignore-from-gitignore verify FOLDER_ID REPO",
-                  file=sys.stderr)
+        args, timeout = argv[1:], 120.0
+        if "--timeout" in args:
+            i = args.index("--timeout")
+            try:
+                timeout = float(args[i + 1])
+            except (IndexError, ValueError):
+                args = []
+            else:
+                del args[i:i + 2]
+        if len(args) != 2:
+            print("usage: stignore-from-gitignore verify FOLDER_ID REPO "
+                  "[--timeout SECONDS]", file=sys.stderr)
             return 2
-        return verify(argv[1], argv[2])
+        return verify(args[0], args[1], timeout)
     to_stdout = "--stdout" in argv
     repos = [a for a in argv if a != "--stdout"]
     if not repos:
