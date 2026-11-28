@@ -1,0 +1,12 @@
+{
+ "assertions": {
+  "tests/test_render.py": 49,
+  "tests/test_verify.py": 75
+ },
+ "commit": "c08bfc421e52b615a04a75d30d2ed873ecc35cfe",
+ "files": {
+  "tests/test_render.py": "afac46db8e6f0febc26d0fcb94946f61a7a7adb0fa045bc8195e69a21785ddab",
+  "tests/test_verify.py": "5bc72ede654a5c4989c3815ac5812fffdb0297607d95c2951e87ca618640cc13"
+ },
+ "slice": "2026-11-28-backlog"
+}
