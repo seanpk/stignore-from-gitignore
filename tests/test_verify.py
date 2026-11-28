@@ -222,26 +222,44 @@ class VerifyTest(VerifyBase):
         self.assertIn("late.txt", r.stdout)
 
 
-class VerifyTimeoutTest(unittest.TestCase):
-    """A real Syncthing can not be held non-idle, so this one uses a fake
-    that accepts the rescan and then always reports `scanning`."""
+def now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
-    def test_folder_never_idle_says_so_and_exits_nonzero(self):
+
+class FakeBase(unittest.TestCase):
+    """A fake Syncthing, only for what a real one can not be made to show.
+
+    It serves what `syncthing cli config gui ... get` needs (the config over
+    REST), so verify gets its API key and address from `syncthing cli` and
+    never has to read config.xml. config.xml in the home only points the
+    cli at the fake.
+    """
+
+    cli_ok = True
+
+    def start_fake(self, status_fn):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         home = os.path.join(tmp, "home")
-        repo = os.path.join(tmp, "repo")
-        os.makedirs(repo)
-        env = dict(os.environ, STHOMEDIR=home, STNODEFAULTFOLDER="1")
+        self.repo = os.path.join(tmp, "repo")
+        os.makedirs(self.repo)
+        self.env = dict(os.environ, STHOMEDIR=home, STNODEFAULTFOLDER="1")
         subprocess.run(["syncthing", "generate", "--home", home],
-                       check=True, capture_output=True, env=env)
-        git(repo, "init")
-        seen = []
+                       check=True, capture_output=True, env=self.env)
+        git(self.repo, "init")
+        self.seen = []
+        seen, cli_ok = self.seen, self.cli_ok
+        posted = {}
+        cfg = os.path.join(home, "config.xml")
+        with open(cfg, encoding="utf-8") as f:
+            xml = f.read()
+        key = re.search(r"<apikey>([^<]+)</apikey>", xml).group(1)
+        server_box = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def _send(self, body):
+            def _send(self, body, code=200):
                 data = json.dumps(body).encode()
-                self.send_response(200)
+                self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -249,40 +267,125 @@ class VerifyTimeoutTest(unittest.TestCase):
 
             def do_POST(self):
                 seen.append(("POST", self.path))
+                posted["at"] = time.time()
                 self._send({})
 
             def do_GET(self):
                 seen.append(("GET", self.path))
-                self._send({"state": "scanning"})
+                path = self.path.split("?")[0]
+                if path.startswith(("/rest/config", "/rest/system/config")):
+                    if not cli_ok:
+                        self._send({"error": "no config"}, 500)
+                        return
+                    addr = "127.0.0.1:%d" % server_box[0].server_address[1]
+                    gui = {"enabled": True, "address": addr, "apikey": key,
+                           "useTLS": False}
+                    self._send({"version": 37, "gui": gui, "folders": [],
+                                "devices": [], "options": {}})
+                elif path == "/rest/db/status":
+                    self._send(status_fn(posted.get("at")))
+                else:
+                    self._send({})
 
             def log_message(self, *a):
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server_box.append(server)
         self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
-        cfg = os.path.join(home, "config.xml")
-        with open(cfg, encoding="utf-8") as f:
-            xml = f.read()
         xml = re.sub(r"(<gui[^>]*>\s*<address>)[^<]*(</address>)",
                      rf"\g<1>127.0.0.1:{server.server_address[1]}\g<2>", xml)
         with open(cfg, "w", encoding="utf-8") as f:
             f.write(xml)
 
+    def run_verify(self, *extra, timeout=60):
         start = time.time()
         r = subprocess.run(
-            [sys.executable, LAUNCHER, "verify", FOLDER, repo, "--timeout", "1"],
-            capture_output=True, text=True, env=env, timeout=60,
+            [sys.executable, LAUNCHER, "verify", FOLDER, self.repo, *extra],
+            capture_output=True, text=True, env=self.env, timeout=timeout,
         )
-        elapsed = time.time() - start
-        out = (r.stdout + r.stderr).lower()
-        self.assertTrue(any(m == "POST" and "/rest/db/scan" in p for m, p in seen),
-                        f"no rescan asked: {seen}")
+        self.elapsed = time.time() - start
+        return r, (r.stdout + r.stderr).lower()
+
+    def scans_asked(self):
+        return [p for m, p in self.seen if m == "POST" and "/rest/db/scan" in p]
+
+
+class VerifyTimeoutTest(FakeBase):
+    """A real Syncthing can not be held non-idle, so this one uses a fake
+    that accepts the rescan and then always reports `scanning`."""
+
+    def test_folder_never_idle_says_so_and_exits_nonzero(self):
+        self.start_fake(lambda posted: {"state": "scanning", "stateChanged": now_iso()})
+        r, out = self.run_verify("--timeout", "1")
+        self.assertTrue(self.scans_asked(), f"no rescan asked: {self.seen}")
         self.assertNotEqual(r.returncode, 0, out)
         self.assertRegex(out, r"timed out|timeout|did not become idle")
         self.assertNotIn("traceback", out)
-        self.assertLess(elapsed, 30, "--timeout 1 was not honoured")
+        self.assertLess(self.elapsed, 30, "--timeout 1 was not honoured")
+
+
+class VerifyStaleIdleTest(FakeBase):
+    """The fake takes the rescan request and never runs it: it keeps showing
+    the idle state it had long before the request."""
+
+    def test_idle_from_before_the_rescan_is_not_accepted(self):
+        self.start_fake(lambda posted: {"state": "idle",
+                                        "stateChanged": "2020-01-01T00:00:00Z"})
+        r, out = self.run_verify("--timeout", "2")
+        self.assertTrue(self.scans_asked(), f"no rescan asked: {self.seen}")
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertRegex(out, r"timed out|timeout|did not become idle")
+        self.assertNotIn("traceback", out)
+        self.assertLess(self.elapsed, 30)
+
+
+class VerifyNoConfigFallbackTest(FakeBase):
+    """When `syncthing cli` can not answer, verify stops. config.xml in the
+    home holds a good key and the fake's address, and must not be used."""
+
+    cli_ok = False
+
+    def test_cli_failure_stops_verify_without_reading_config_xml(self):
+        self.start_fake(lambda posted: {"state": "idle", "stateChanged": now_iso()})
+        r, out = self.run_verify()
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertIn("syncthing cli", out)
+        self.assertNotIn("traceback", out)
+        self.assertEqual(self.scans_asked(), [],
+                         "verify talked to the address it found in config.xml")
+
+
+class VerifyTimeoutValueTest(unittest.TestCase):
+    def run_with(self, value):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        repo = os.path.join(tmp, "repo")
+        os.makedirs(repo)
+        git(repo, "init")
+        # An empty home: `syncthing cli` finds nothing to talk to, so a value
+        # that is accepted ends in some other error, never in a clean refusal.
+        env = dict(os.environ, STHOMEDIR=os.path.join(tmp, "home"),
+                   STNODEFAULTFOLDER="1")
+        try:
+            r = subprocess.run(
+                [sys.executable, LAUNCHER, "verify", FOLDER, repo, "--timeout", value],
+                capture_output=True, text=True, env=env, timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail(f"--timeout {value} made verify hang")
+        return r, (r.stdout + r.stderr)
+
+    def test_timeout_refuses_nan_inf_zero_and_negative(self):
+        for value in ("nan", "inf", "-inf", "0", "-1", "-5.5"):
+            with self.subTest(value=value):
+                r, out = self.run_with(value)
+                self.assertNotEqual(r.returncode, 0, out)
+                self.assertIn("--timeout", out)
+                self.assertRegex(out.lower(), r"positive")
+                self.assertNotIn("Traceback", out)
 
 
 class VerifyUsageTest(unittest.TestCase):
@@ -293,6 +396,11 @@ class VerifyUsageTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("Traceback", r.stderr)
         self.assertNotIn("skipped", r.stderr)
+
+    def test_usage_text_lists_verify(self):
+        r = subprocess.run([sys.executable, LAUNCHER], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("verify FOLDER_ID REPO [--timeout SECONDS]", r.stderr)
 
 
 # Watch on the first green run: the clean test prints three lists with counts
