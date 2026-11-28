@@ -257,10 +257,10 @@ def verify(folder, repo, timeout=120):
     def indexed(p):
         # /rest/db/browse returns 500 under an ignored folder; ask per path.
         try:
-            d = api(f"/rest/db/file?folder={folder_q}&file={urllib.parse.quote(p)}")
+            info = api(f"/rest/db/file?folder={folder_q}&file={urllib.parse.quote(p)}")
         except urllib.error.HTTPError:
             return False
-        loc = d.get("local") or {}
+        loc = info.get("local") or {}
         # A local record with an empty modifiedBy is not an indexed file.
         return (bool(loc.get("modifiedBy")) and not loc.get("deleted")
                 and not loc.get("ignored") and not loc.get("invalid"))
