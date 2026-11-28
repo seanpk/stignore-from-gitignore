@@ -135,7 +135,7 @@ class VerifyBase(unittest.TestCase):
 
 
 class VerifyTest(VerifyBase):
-    def test_clean_folder_prints_four_zero_or_known_counts_and_exits_0(self):
+    def test_clean_folder_prints_three_zero_counts_and_exits_0(self):
         self.make_repo()
         self.generated_stignore()
         self.add_folder()
@@ -144,7 +144,7 @@ class VerifyTest(VerifyBase):
         self.assertEqual(self.count(r.stdout, "TRACKED FILES SYNCED"), 0)
         self.assertEqual(self.count(r.stdout, "untracked (not ignored) synced"), 0)
         self.assertEqual(self.count(r.stdout, "ignored but NOT synced"), 0)
-        self.assertEqual(self.count(r.stdout, "synced, unknown to git"), 0)
+        self.assertNotIn("unknown to git", r.stdout)
 
     def test_tracked_and_untracked_files_indexed_fail_with_counts_and_names(self):
         self.make_repo()
@@ -187,6 +187,37 @@ class VerifyTest(VerifyBase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.count(r.stdout, "ignored but NOT synced"), 0)
         self.assertNotIn("node_modules", r.stdout)
+    def test_git_ignored_office_lock_files_are_not_listed_and_exit_0(self):
+        self.make_repo()
+        with open(os.path.join(self.repo, ".gitignore"), "a", encoding="utf-8") as f:
+            f.write("~$report.docx\n.~lock.notes.odt#\n")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-m", "ignore lock files")
+        self.write("~$report.docx", "x")
+        self.write(".~lock.notes.odt#", "x")
+        self.generated_stignore()
+        self.add_folder()
+        r = self.verify()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.count(r.stdout, "ignored but NOT synced"), 0)
+        self.assertNotIn("report.docx", r.stdout)
+        self.assertNotIn("notes.odt", r.stdout)
+
+    def test_verify_sees_files_added_after_the_last_scan(self):
+        self.make_repo()
+        self.add_folder()  # no generated .stignore: everything is indexed
+        for _ in range(120):
+            if self.api("GET", f"/rest/db/status?folder={FOLDER}")["state"] == "idle":
+                break
+            time.sleep(0.5)
+        else:
+            self.fail("initial scan did not finish")
+        # Watcher is off, so only the rescan verify asks for can see this file.
+        self.write("late.txt", "added after the scan")
+        r = self.verify()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.count(r.stdout, "untracked (not ignored) synced"), 2)
+        self.assertIn("late.txt", r.stdout)
 
 
 class VerifyUsageTest(unittest.TestCase):
@@ -199,5 +230,5 @@ class VerifyUsageTest(unittest.TestCase):
         self.assertNotIn("skipped", r.stderr)
 
 
-# Watch on the first green run: the clean test prints four lists with counts
-# 0/0/0/0 and exits 0; the others each flip exactly one list and exit non-zero.
+# Watch on the first green run: the clean test prints three lists with counts
+# 0/0/0 and exits 0; the others each flip exactly one list and exit non-zero.
