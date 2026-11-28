@@ -18,6 +18,15 @@ An entry with three or more sightings that still splits people is marked `(watch
 
 ## Open
 
+### 2026-11-27: The watch refused to run a merge the person had decided
+- added: 2026-11-27 by Sean
+- from: 2026-11-27-verify, after close
+- miss: Sean said "merge". The watch refused, citing its may-not line "Merge, approve, or push to the main line", and handed him the command to run himself.
+- said: "no. you can merge when I say so. the rule is that a person decides. it doesn't say how that decision is caried out. so merge."
+- rule: a person decides to merge or push -> the watch runs the command on their word; it never merges on its own judgment
+- seen: [stignore-from-gitignore@2026-11-27]
+- shared: seanpk/xv-agents#227
+
 ### 2026-11-27: Init's picture draft holds forced facts and details that go stale
 - added: 2026-11-27 by Sean
 - from: init, picture walkthrough and question 5 (decisions that bind)
