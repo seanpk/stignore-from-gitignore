@@ -78,6 +78,7 @@ Later, maybe: watch Syncthing's event stream instead of checking hourly.
    Generated rules go in `.stignore-git`, pulled in by `#include`.
    Source: HANDOFF, borrowed item 1.
 1. Tests run a real throwaway Syncthing and compare its index with `git ls-files`.
+   A test may use a fake Syncthing only for a behavior a real one can not be made to show, such as a rescan that never ends.
    Source: HANDOFF plan, step 4.
 1. Nothing goes out under Sean's name without asking him first.
    Source: HANDOFF.
