@@ -28,13 +28,17 @@ Flow: `main` → `render` → `sources` (tracked and untracked-but-not-ignored `
 The output has a fixed header, then `HARD_EXCLUDES`, then tracked files that match an ignore rule ("pinned"), then the translated rules, then a final `*`.
 It shells out to `git`.
 The file is written atomically (`.tmp` then replace) and only when its content changed.
-`verify FOLDER_ID REPO` also runs `syncthing cli` for the GUI API key and address.
-It calls Syncthing's REST API over HTTP (`/rest/db/scan`, `/rest/db/status`, `/rest/db/file`).
+`verify FOLDER_ID REPO [--timeout SECONDS]` also runs `syncthing cli` for the GUI API key and address.
+It never reads Syncthing's `config.xml`.
+It calls Syncthing's REST API over HTTP (`/rest/db/scan`, `/rest/events`, `/rest/db/file`).
+It reads the index only after a `StateChanged` event shows the folder go from scanning to idle after its rescan request.
 
 ## Names
 - "git ignores" = "Syncthing syncs": the tool flips the meaning of each rule.
 - "pinned" (variable `pinned`) = "tracked but ignored", described in the output as "Tracked although an ignore rule matches them".
-- `HARD_EXCLUDES` = "Never synced". `(?d)` marks entries Syncthing may delete along with a directory.
+- `HARD_EXCLUDES` = "Never synced".
+  `(?d)` marks entries Syncthing may delete along with a directory.
+  `verify` uses the same list, globs included, for the paths it does not expect Syncthing to hold.
 - "base" = the directory that holds an ignore file, relative to the repo root.
 
 ## Where the code and the docs disagree
