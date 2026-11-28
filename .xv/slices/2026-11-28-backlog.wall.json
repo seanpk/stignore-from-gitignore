@@ -1,12 +1,16 @@
 {
  "assertions": {
   "tests/test_render.py": 49,
-  "tests/test_verify.py": 75
+  "tests/test_verify.py": 54,
+  "tests/test_verify_backlog.py": 17,
+  "tests/test_verify_timeout.py": 4
  },
- "commit": "c08bfc421e52b615a04a75d30d2ed873ecc35cfe",
+ "commit": "0d032de38a9c40d5337c31519972c9d9d54fb26b",
  "files": {
   "tests/test_render.py": "afac46db8e6f0febc26d0fcb94946f61a7a7adb0fa045bc8195e69a21785ddab",
-  "tests/test_verify.py": "5bc72ede654a5c4989c3815ac5812fffdb0297607d95c2951e87ca618640cc13"
+  "tests/test_verify.py": "79b08bcd09b16a7013e58fba7af7893fdc239bc30711fa46e55ac79040444223",
+  "tests/test_verify_backlog.py": "4bef2c7d5935b01709216d3c09e32a5c22fd120a174ef7bcc1263e1793293cc1",
+  "tests/test_verify_timeout.py": "5a0fd2239eb88f2cd922b30bd6ad84fb71f161417a7d9e77105c95646faf4e22"
  },
  "slice": "2026-11-28-backlog"
 }
