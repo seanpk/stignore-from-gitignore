@@ -88,10 +88,7 @@ Later, maybe: watch Syncthing's event stream instead of checking hourly.
    Source: HANDOFF.
 
 ## In motion
-- 2026-11-27: Both of Sean's machines still run loose copies of the script in `~/bin`, which syncs between them.
-  A change there reaches the other machine in seconds.
-  Cutover to this repo can start: `install` and `verify --all` exist.
-  One machine goes offline for about a week soon.
+- Nothing.
 
 ## Runtime budgets
 - A run over one repo finishes in a few seconds, so an hourly timer or a path trigger costs nothing you notice.
