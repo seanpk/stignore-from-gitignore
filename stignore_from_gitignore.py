@@ -648,7 +648,7 @@ def layer_stignore(repo):
         sync = matches_everything(line)
         if sync is None:
             continue
-        effect = ("everything in the repo is synced, tracked files included"
+        effect = ("everything in the repo is synced, and tracked files are synced too"
                   if sync else "nothing in the repo is synced")
         print(f"warning: {path} has the line {line!r} above {INCLUDE}: it matches "
               f"every path, and Syncthing stops at the first match, so the "
