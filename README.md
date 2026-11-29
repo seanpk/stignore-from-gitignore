@@ -81,7 +81,7 @@ stignore-from-gitignore --all      # write the rules for every listed repo
 stignore-from-gitignore install    # keep them current
 ```
 
-On Linux, `install` writes and enables three systemd user units. A path unit reruns the tool when a repo's top-level `.gitignore`, its `.git/info/exclude`, the excludes file git uses for it (`core.excludesFile`) or the repo list changes. A timer reruns it hourly, which catches subfolder `.gitignore` files and newly tracked files. Run `install` again after you change the list. Other platforms have no `install` yet: run `stignore-from-gitignore --all` from your own scheduler.
+On Linux, `install` writes and enables three systemd user units. A path unit reruns the tool when a repo's top-level `.gitignore`, its `.git/info/exclude`, the excludes file git uses for it (`core.excludesFile`) or the repo list changes. A timer reruns it hourly, which catches subfolder `.gitignore` files and newly tracked files. Run `install` again after you change the list, or a repo's `core.excludesFile`. Other platforms have no `install` yet: run `stignore-from-gitignore --all` from your own scheduler.
 
 For one repo, without the list:
 
