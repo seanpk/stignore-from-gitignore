@@ -221,6 +221,64 @@ class LayeringTest(CliBase):
         r = self.run_tool(repo)
         self.assertNotIn("warn", r.stderr.lower())
 
+    def warning_for(self, line):
+        self.n = getattr(self, "n", 0) + 1
+        repo = self.make_repo(f"w{self.n}")
+        self.write_stignore(repo, f"mine.txt\n{line}\n")
+        return self.run_tool(repo).stderr
+
+    def test_every_path_line_above_the_include_gets_a_warning(self):
+        for line in ["*", "**", "/*", "/**", "!*", "(?d)*", "(?i)*",
+                     "(?d)!*", "!(?d)*", "(?i)!*", "(?d)(?i)*", "!/**"]:
+            with self.subTest(line=line):
+                err = self.warning_for(line)
+                self.assertIn("warning", err.lower())
+
+    def test_warning_for_a_bang_line_says_tracked_files_are_synced(self):
+        for line in ["!*", "(?d)!*", "!/**"]:
+            with self.subTest(line=line):
+                err = self.warning_for(line).lower()
+                self.assertIn("tracked files are synced", err)
+
+    def test_a_partial_match_line_gets_no_warning(self):
+        for line in ["foo*", "!foo*", "(?d)foo*", "(?i)*.txt", "!*.log"]:
+            with self.subTest(line=line):
+                self.assertNotIn("warn", self.warning_for(line).lower())
+
+
+class ExcludesFileTest(CliBase):
+    def set_local_excludes(self, repo, name, text):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        subprocess.run(["git", "-C", repo, "config", "core.excludesFile", path],
+                       check=True, capture_output=True, env=self.env)
+        return path
+
+    def test_rules_come_from_the_repos_own_excludes_file(self):
+        repo = self.make_repo("r", "*.log\n")
+        self.set_local_excludes(repo, "local-ignore", "from-local.txt\n")
+        with open(self.global_ignore, "w", encoding="utf-8") as f:
+            f.write("from-global.txt\n")
+        r = self.run_tool("--stdout", repo)
+        lines = r.stdout.splitlines()
+        self.assertIn("!from-local.txt", lines, r.stderr)
+        self.assertNotIn("!from-global.txt", lines)
+
+    def test_path_unit_watches_the_excludes_file_each_repo_uses(self):
+        local_repo = self.make_repo("local", "*.log\n")
+        local = self.set_local_excludes(local_repo, "local-ignore", "x\n")
+        plain_repo = self.make_repo("plain", "*.log\n")
+        self.write_repo_list(local_repo, plain_repo)
+        units = os.path.join(self.tmp, "units")
+        r = self.run_tool("install", "--unit-dir", units, "--no-enable")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(units, "stignore-from-gitignore.path"),
+                  encoding="utf-8") as f:
+            watched = f.read().splitlines()
+        self.assertIn(f"PathChanged={local}", watched)
+        self.assertIn(f"PathChanged={self.global_ignore}", watched)
+
 
 class StdoutTest(CliBase):
     def test_stdout_prints_the_rules_and_writes_nothing(self):

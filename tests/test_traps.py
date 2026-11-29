@@ -28,14 +28,6 @@ class TrapTest(VerifyBase):
         for p in paths:
             self.write(p, p)
 
-    def assert_clean(self):
-        subprocess.run([sys.executable, LAUNCHER, self.repo], check=True,
-                       capture_output=True, env=self.env)
-        self.add_folder()
-        r = self.verify()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return r
-
     def indexed(self, path):
         q = urllib.parse.quote
         try:

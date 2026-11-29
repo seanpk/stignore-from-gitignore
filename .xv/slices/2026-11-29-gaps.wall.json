@@ -1,0 +1,22 @@
+{
+ "assertions": {
+  "tests/test_install.py": 10,
+  "tests/test_layering.py": 1,
+  "tests/test_render.py": 58,
+  "tests/test_traps.py": 8,
+  "tests/test_verify.py": 54,
+  "tests/test_verify_backlog.py": 18,
+  "tests/test_verify_timeout.py": 4
+ },
+ "commit": "eddb526e4927768f37d5c6698c48d8ae743ddc65",
+ "files": {
+  "tests/test_install.py": "046a0dd1de276230d3a6f6b8eac3a66c30a87e824a766fc79c67587c95fc0e70",
+  "tests/test_layering.py": "60f825e37546170a428be0a05f5269d201babdd85e4a0bb2bff372286763dad1",
+  "tests/test_render.py": "f06b18595e4e27c4dadacef2573650ea3e807669961fa29cc2db6b7ac52d3039",
+  "tests/test_traps.py": "0472f15b9edb05b45a3a0460987c17fef75d42b824a52d45bb1d0b91493050e6",
+  "tests/test_verify.py": "1a0af427b1b93923931895f29b5c9ce58df0feaf447acbca31ed15a77f508af9",
+  "tests/test_verify_backlog.py": "8b4afe9ff33658c3b03c7a36ccf6ce467c34e62ddf7470ca8d0f103de8a2ffaa",
+  "tests/test_verify_timeout.py": "7b6f61d1af973bf04d50dc89ae9fe6f640c645c642d82afc3a3d1a35a6f07ffc"
+ },
+ "slice": "2026-11-29-gaps"
+}
