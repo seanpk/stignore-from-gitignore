@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
@@ -222,6 +223,11 @@ class VerifyTest(VerifyBase):
         self.assertIn("late.txt", r.stdout)
 
 
+def state(i, to):
+    return {"id": i, "type": "StateChanged",
+            "data": {"folder": FOLDER, "from": "idle", "to": to}}
+
+
 def now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -236,8 +242,11 @@ class FakeBase(unittest.TestCase):
     """
 
     cli_ok = True
+    post_delay = 0  # seconds the fake holds the rescan request open
 
-    def start_fake(self, status_fn):
+    def start_fake(self, events_fn, status_fn=lambda posted: {"state": "idle"}):
+        """events_fn(posted) -> every StateChanged event so far, oldest first;
+        posted is True once the rescan has been asked for."""
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         home = os.path.join(tmp, "home")
@@ -250,6 +259,7 @@ class FakeBase(unittest.TestCase):
         self.seen = []
         seen, cli_ok = self.seen, self.cli_ok
         posted = {}
+        post_delay = self.post_delay
         cfg = os.path.join(home, "config.xml")
         with open(cfg, encoding="utf-8") as f:
             xml = f.read()
@@ -267,7 +277,9 @@ class FakeBase(unittest.TestCase):
 
             def do_POST(self):
                 seen.append(("POST", self.path))
-                posted["at"] = time.time()
+                if self.path.startswith("/rest/db/scan"):
+                    time.sleep(post_delay)
+                    posted["at"] = time.time()
                 self._send({})
 
             def do_GET(self):
@@ -282,6 +294,16 @@ class FakeBase(unittest.TestCase):
                            "useTLS": False}
                     self._send({"version": 37, "gui": gui, "folders": [],
                                 "devices": [], "options": {}})
+                elif path == "/rest/events":
+                    q = urllib.parse.parse_qs(self.path.partition("?")[2])
+                    evs = events_fn("at" in posted)
+                    if "since" in q:
+                        evs = [e for e in evs if e["id"] > int(q["since"][0])]
+                    if "limit" in q:
+                        evs = evs[-int(q["limit"][0]):]
+                    if not evs:
+                        time.sleep(0.2)  # a long poll that ends empty
+                    self._send(evs)
                 elif path == "/rest/db/status":
                     self._send(status_fn(posted.get("at")))
                 else:
@@ -318,7 +340,8 @@ class VerifyTimeoutTest(FakeBase):
     that accepts the rescan and then always reports `scanning`."""
 
     def test_folder_never_idle_says_so_and_exits_nonzero(self):
-        self.start_fake(lambda posted: {"state": "scanning", "stateChanged": now_iso()})
+        self.start_fake(lambda posted: [state(1, "idle")] + (
+            [state(2, "scanning")] if posted else []))
         r, out = self.run_verify("--timeout", "1")
         self.assertTrue(self.scans_asked(), f"no rescan asked: {self.seen}")
         self.assertNotEqual(r.returncode, 0, out)
@@ -332,14 +355,27 @@ class VerifyStaleIdleTest(FakeBase):
     the idle state it had long before the request."""
 
     def test_idle_from_before_the_rescan_is_not_accepted(self):
-        self.start_fake(lambda posted: {"state": "idle",
-                                        "stateChanged": "2020-01-01T00:00:00Z"})
+        # A whole scan, scanning then idle, from before the request.
+        self.start_fake(lambda posted: [state(1, "scanning"), state(2, "idle")])
         r, out = self.run_verify("--timeout", "2")
         self.assertTrue(self.scans_asked(), f"no rescan asked: {self.seen}")
         self.assertNotEqual(r.returncode, 0, out)
         self.assertRegex(out, r"timed out|timeout|did not become idle")
         self.assertNotIn("traceback", out)
         self.assertLess(self.elapsed, 30)
+
+
+class VerifyHeldRescanTest(FakeBase):
+    """The fake holds the rescan request open, as Syncthing may while it
+    scans. --timeout bounds that wait too."""
+
+    post_delay = 15
+
+
+
+class VerifyEventsTest(FakeBase):
+    """The scan the request started ends in idle: verify accepts it."""
+
 
 
 class VerifyNoConfigFallbackTest(FakeBase):
@@ -349,7 +385,7 @@ class VerifyNoConfigFallbackTest(FakeBase):
     cli_ok = False
 
     def test_cli_failure_stops_verify_without_reading_config_xml(self):
-        self.start_fake(lambda posted: {"state": "idle", "stateChanged": now_iso()})
+        self.start_fake(lambda posted: [])
         r, out = self.run_verify()
         self.assertNotEqual(r.returncode, 0, out)
         self.assertIn("syncthing cli", out)

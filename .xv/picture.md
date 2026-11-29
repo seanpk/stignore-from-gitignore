@@ -24,11 +24,15 @@ From the outsider read:
 ## The shape
 One module, `stignore_from_gitignore.py`, with no edges to other modules and no tables. `stignore-from-gitignore` is a launcher meant to be symlinked into `~/bin`. The boundary output lists "surface paths" such as `/.claude/worktrees`, but these are ignore patterns, not routes.
 
-Flow: `main` → `render` → `sources` (tracked and untracked-but-not-ignored `.gitignore` files, deepest first; `.git/info/exclude`; global excludes) → `translate` per line → output.
+Flow: `main` → `render` → `sources` (tracked and untracked-but-not-ignored `.gitignore` files, deepest first; `.git/info/exclude`; global excludes) → `translate` per line → `.stignore-git`, which the repo's `.stignore` includes.
 The output has a fixed header, then `HARD_EXCLUDES`, then tracked files that match an ignore rule ("pinned"), then the translated rules, then a final `*`.
+A negated folder rule with no wildcard (`!docs/`) gives no rule of its own; the tracked files inside the folder are pinned instead.
 It shells out to `git`.
+It reads a repo list at `$XDG_CONFIG_HOME/stignore-from-gitignore/repos`: one repo per line, with an optional Syncthing folder ID.
+On Linux, `install` writes a service, a path unit and an hourly timer to `$XDG_CONFIG_HOME/systemd/user` and turns them on with `systemctl --user`.
+The first write adds `/.stignore-git` to `.git/info/exclude` unless git already ignores it.
 The file is written atomically (`.tmp` then replace) and only when its content changed.
-`verify FOLDER_ID REPO [--timeout SECONDS]` also runs `syncthing cli` for the GUI API key and address.
+`verify FOLDER_ID REPO [--timeout SECONDS]` and `verify --all` also run `syncthing cli` for the GUI API key and address.
 It never reads Syncthing's `config.xml`.
 It calls Syncthing's REST API over HTTP (`/rest/db/scan`, `/rest/events`, `/rest/db/file`).
 It reads the index only after a `StateChanged` event shows the folder go from scanning to idle after its rescan request.
@@ -43,17 +47,13 @@ It reads the index only after a `StateChanged` event shows the folder go from sc
 
 ## Where the code and the docs disagree
 Settled with Sean at init:
-- The output header names a "systemd path unit" that is not in the repo.
-  The header is to say: rerun the script, or let `install` keep it current.
-- The docstring says "every tracked .gitignore", but the code also reads uncommitted ones.
-  The code is right; the docstring is to change.
 - A git worktree, where `.git` is a file, is skipped as "not a git repo here".
   Open: decide when someone hits it.
   Agent worktrees live inside the repo and are never synced, so no one hits it today.
 
 ## Questions still open
 - Should worktrees or submodules, where `.git` is a file, be supported? (See above.)
-- Not covered by tests yet: `--stdout`, `main`, the global and `info/exclude` sources, `**` edge cases, and escaping.
+- Not covered by tests yet: the global and `info/exclude` files as rule sources, and escaping.
 
 ## Vision
 A small public tool.
@@ -73,7 +73,7 @@ Later, maybe: watch Syncthing's event stream instead of checking hourly.
 1. Translate git's ignore rules into Syncthing rules; do not list each ignored file.
    A file list goes stale each time a new file appears.
    Source: Sean, at init.
-1. Tracked files that an ignore rule matches get explicit exclude lines.
+1. Tracked files that an ignore rule matches, and tracked files inside a folder that a named negated folder rule keeps, get explicit exclude lines.
    Source: HANDOFF.
 1. Re-includes that git can not apply stay unsynced.
    That is the safe direction.
@@ -90,7 +90,7 @@ Later, maybe: watch Syncthing's event stream instead of checking hourly.
 ## In motion
 - 2026-11-27: Both of Sean's machines still run loose copies of the script in `~/bin`, which syncs between them.
   A change there reaches the other machine in seconds.
-  Cutover to this repo comes after `install` and `verify` exist.
+  Cutover to this repo can start: `install` and `verify --all` exist.
   One machine goes offline for about a week soon.
 
 ## Runtime budgets

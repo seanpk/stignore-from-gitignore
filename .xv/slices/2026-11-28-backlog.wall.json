@@ -1,0 +1,16 @@
+{
+ "assertions": {
+  "tests/test_render.py": 49,
+  "tests/test_verify.py": 54,
+  "tests/test_verify_backlog.py": 18,
+  "tests/test_verify_timeout.py": 4
+ },
+ "commit": "349d5301d7c50d7f01d5cda248c8baab20a905fa",
+ "files": {
+  "tests/test_render.py": "afac46db8e6f0febc26d0fcb94946f61a7a7adb0fa045bc8195e69a21785ddab",
+  "tests/test_verify.py": "79b08bcd09b16a7013e58fba7af7893fdc239bc30711fa46e55ac79040444223",
+  "tests/test_verify_backlog.py": "8b4afe9ff33658c3b03c7a36ccf6ce467c34e62ddf7470ca8d0f103de8a2ffaa",
+  "tests/test_verify_timeout.py": "7b6f61d1af973bf04d50dc89ae9fe6f640c645c642d82afc3a3d1a35a6f07ffc"
+ },
+ "slice": "2026-11-28-backlog"
+}
