@@ -61,7 +61,7 @@ class VerifyBase(unittest.TestCase):
             f.write(xml)
         self.key = re.search(r"<apikey>([^<]+)</apikey>", xml).group(1)
         self.proc = subprocess.Popen(
-            ["syncthing", "serve", "--home", self.home, "--no-browser"],
+            ["syncthing", "serve", "--home", self.home, "--no-browser", "--no-restart"],
             env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         self.addCleanup(self._stop)
@@ -73,11 +73,10 @@ class VerifyBase(unittest.TestCase):
         })
 
     def _stop(self):
-        self.proc.terminate()
-        try:
-            self.proc.wait(10)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
+        # A throwaway: with --no-restart it is one process, and a kill skips
+        # the second a clean shutdown takes.
+        self.proc.kill()
+        self.proc.wait(10)
 
     def api(self, method, path, body=None):
         req = urllib.request.Request(
@@ -90,12 +89,12 @@ class VerifyBase(unittest.TestCase):
             return json.loads(data) if data.strip() else None
 
     def _wait_up(self):
-        for _ in range(60):
+        for _ in range(600):
             try:
                 self.api("GET", "/rest/system/ping")
                 return
             except Exception:
-                time.sleep(0.5)
+                time.sleep(0.05)
         self.fail("throwaway syncthing did not start")
 
     def write(self, rel, text=""):
@@ -228,10 +227,6 @@ def state(i, to):
             "data": {"folder": FOLDER, "from": "idle", "to": to}}
 
 
-def now_iso():
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
 class FakeBase(unittest.TestCase):
     """A fake Syncthing, only for what a real one can not be made to show.
 
@@ -242,7 +237,6 @@ class FakeBase(unittest.TestCase):
     """
 
     cli_ok = True
-    post_delay = 0  # seconds the fake holds the rescan request open
 
     def start_fake(self, events_fn, status_fn=lambda posted: {"state": "idle"}):
         """events_fn(posted) -> every StateChanged event so far, oldest first;
@@ -259,7 +253,6 @@ class FakeBase(unittest.TestCase):
         self.seen = []
         seen, cli_ok = self.seen, self.cli_ok
         posted = {}
-        post_delay = self.post_delay
         cfg = os.path.join(home, "config.xml")
         with open(cfg, encoding="utf-8") as f:
             xml = f.read()
@@ -278,7 +271,6 @@ class FakeBase(unittest.TestCase):
             def do_POST(self):
                 seen.append(("POST", self.path))
                 if self.path.startswith("/rest/db/scan"):
-                    time.sleep(post_delay)
                     posted["at"] = time.time()
                 self._send({})
 
@@ -363,19 +355,6 @@ class VerifyStaleIdleTest(FakeBase):
         self.assertRegex(out, r"timed out|timeout|did not become idle")
         self.assertNotIn("traceback", out)
         self.assertLess(self.elapsed, 30)
-
-
-class VerifyHeldRescanTest(FakeBase):
-    """The fake holds the rescan request open, as Syncthing may while it
-    scans. --timeout bounds that wait too."""
-
-    post_delay = 15
-
-
-
-class VerifyEventsTest(FakeBase):
-    """The scan the request started ends in idle: verify accepts it."""
-
 
 
 class VerifyNoConfigFallbackTest(FakeBase):

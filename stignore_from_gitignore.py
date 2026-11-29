@@ -190,11 +190,19 @@ def sources(repo):
     git_dir = git(repo, "rev-parse", "--git-common-dir").strip()
     yield "", read_lines(os.path.join(repo, git_dir, "info", "exclude"))
 
+    yield "", read_lines(excludes_file(repo))
+
+
+def excludes_file(repo):
+    """The excludes file git uses for this repo: core.excludesFile from any
+    config level, the repo's own included, or git's default."""
     try:
-        global_file = git(repo, "config", "--path", "core.excludesFile").strip()
+        path = git(repo, "config", "--path", "core.excludesFile").strip()
     except subprocess.CalledProcessError:
-        global_file = os.path.join(xdg_config_home(), "git", "ignore")
-    yield "", read_lines(os.path.expanduser(global_file))
+        path = ""
+    if path:
+        return os.path.normpath(os.path.join(repo, os.path.expanduser(path)))
+    return os.path.join(xdg_config_home(), "git", "ignore")
 
 
 def escape(path):
@@ -468,25 +476,16 @@ def listed_repos():
 
 
 def watched_files(repo):
-    """The ignore files whose change should regenerate this repo at once."""
+    """The ignore files whose change should regenerate this repo at once:
+    the same top-level files `sources` reads."""
     files = [os.path.join(repo, ".gitignore")]
     try:
         git_dir = git(repo, "rev-parse", "--git-common-dir").strip()
         files.append(os.path.join(repo, git_dir, "info", "exclude"))
+        files.append(excludes_file(repo))
     except (OSError, subprocess.CalledProcessError):
-        pass
+        files.append(os.path.join(xdg_config_home(), "git", "ignore"))
     return [os.path.normpath(f) for f in files]
-
-
-def global_excludes_file():
-    try:
-        out = subprocess.run(["git", "config", "--global", "--path", "core.excludesFile"],
-                             capture_output=True, text=True).stdout.strip()
-    except OSError:
-        out = ""
-    if out:
-        return os.path.expanduser(out)
-    return os.path.join(xdg_config_home(), "git", "ignore")
 
 
 def launcher_path():
@@ -498,7 +497,7 @@ def systemd_units(repos):
     watch = []
     for repo, _ in repos:
         watch += watched_files(repo)
-    watch += [global_excludes_file(), config_path()]
+    watch.append(config_path())
     watch = list(dict.fromkeys(watch))
     return {
         f"{UNIT}.service": (
@@ -611,6 +610,20 @@ def keep_generated_out_of_git(repo):
     print(f"added /{GENERATED_FILE} to {path}")
 
 
+def matches_everything(line):
+    """For a .stignore line that matches every path: True when it syncs (a
+    `!` line), False when it ignores. None for any other line."""
+    sync = False
+    while True:
+        if line.startswith("!"):
+            sync, line = True, line[1:]
+        elif line.startswith(("(?d)", "(?i)")):
+            line = line[4:]
+        else:
+            break
+    return sync if line in ("*", "**", "/*", "/**") else None
+
+
 def layer_stignore(repo):
     """Make .stignore include .stignore-git, keeping the user's own lines.
 
@@ -631,11 +644,16 @@ def layer_stignore(repo):
             f.write(f"// The rules generated from git's ignore files:\n{INCLUDE}\n")
         print(f"added {INCLUDE} to the end of {path}")
         stripped = [line.strip() for line in read_lines(path)]
-    before = stripped[:stripped.index(INCLUDE)]
-    if any(line in ("*", "**", "/*", "/**") for line in before):
-        print(f"warning: {path} has a bare \"*\" line above {INCLUDE}: "
-              "Syncthing stops at the first match, so the generated rules never "
-              "apply and nothing in the repo is synced", file=sys.stderr)
+    for line in stripped[:stripped.index(INCLUDE)]:
+        sync = matches_everything(line)
+        if sync is None:
+            continue
+        effect = ("everything in the repo is synced, tracked files included"
+                  if sync else "nothing in the repo is synced")
+        print(f"warning: {path} has the line {line!r} above {INCLUDE}: it matches "
+              f"every path, and Syncthing stops at the first match, so the "
+              f"generated rules never apply and {effect}", file=sys.stderr)
+        break
 
 
 def write_repo(repo):

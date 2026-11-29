@@ -48,7 +48,7 @@ Your lines come first, so they win. The first run sets this up: a `.stignore` th
 
 ## Traps
 
-**A `*` above the include syncs nothing.** Syncthing stops at the first match, so a bare `*` line above `#include .stignore-git` hides every generated rule. The tool warns when it sees one.
+**A `*` above the include syncs nothing.** Syncthing stops at the first match, so a line that matches every path, such as `*` or `(?d)*`, above `#include .stignore-git` hides every generated rule. A `!*` there is worse: it syncs everything, tracked files included. The tool warns about both.
 
 **Tracked files that an ignore rule matches.** Git keeps tracking a file after a rule starts to match it. The tool lists each one as its own exclude, so Syncthing leaves it alone.
 
@@ -81,7 +81,7 @@ stignore-from-gitignore --all      # write the rules for every listed repo
 stignore-from-gitignore install    # keep them current
 ```
 
-On Linux, `install` writes and enables three systemd user units. A path unit reruns the tool when a repo's top-level `.gitignore`, its `.git/info/exclude`, the global excludes file or the repo list changes. A timer reruns it hourly, which catches subfolder `.gitignore` files and newly tracked files. Run `install` again after you change the list. Other platforms have no `install` yet: run `stignore-from-gitignore --all` from your own scheduler.
+On Linux, `install` writes and enables three systemd user units. A path unit reruns the tool when a repo's top-level `.gitignore`, its `.git/info/exclude`, the excludes file git uses for it (`core.excludesFile`) or the repo list changes. A timer reruns it hourly, which catches subfolder `.gitignore` files and newly tracked files. Run `install` again after you change the list. Other platforms have no `install` yet: run `stignore-from-gitignore --all` from your own scheduler.
 
 For one repo, without the list:
 
