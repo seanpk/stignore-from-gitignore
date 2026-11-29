@@ -24,13 +24,16 @@ From the outsider read:
 ## The shape
 One module, `stignore_from_gitignore.py`, with no edges to other modules and no tables. `stignore-from-gitignore` is a launcher meant to be symlinked into `~/bin`. The boundary output lists "surface paths" such as `/.claude/worktrees`, but these are ignore patterns, not routes.
 
-Flow: `main` → `render` → `sources` (tracked and untracked-but-not-ignored `.gitignore` files, deepest first; `.git/info/exclude`; global excludes) → `translate` per line → `.stignore-git`, which the repo's `.stignore` includes.
+Flow: `main` → `render` → `sources` (tracked and untracked-but-not-ignored `.gitignore` files, deepest first; `.git/info/exclude`; the excludes file git uses for the repo, from `core.excludesFile` at any config level or git's default) → `translate` per line → `.stignore-git`, which the repo's `.stignore` includes.
 The output has a fixed header, then `HARD_EXCLUDES`, then tracked files that match an ignore rule ("pinned"), then the translated rules, then a final `*`.
 A negated folder rule with no wildcard (`!docs/`) gives no rule of its own; the tracked files inside the folder are pinned instead.
 It shells out to `git`.
 It reads a repo list at `$XDG_CONFIG_HOME/stignore-from-gitignore/repos`: one repo per line, with an optional Syncthing folder ID.
 On Linux, `install` writes a service, a path unit and an hourly timer to `$XDG_CONFIG_HOME/systemd/user` and turns them on with `systemctl --user`.
+The path unit watches each repo's top-level `.gitignore`, its `.git/info/exclude` and the excludes file git uses for it, and the repo list.
+It holds the paths as they were at install, so a change to a repo's `core.excludesFile` needs `install` again.
 The first write adds `/.stignore-git` to `.git/info/exclude` unless git already ignores it.
+When a `.stignore` line above the include matches every path, with any `!`, `(?d)` or `(?i)` prefix, the tool warns, and for a `!` line it says tracked files are synced too.
 The file is written atomically (`.tmp` then replace) and only when its content changed.
 `verify FOLDER_ID REPO [--timeout SECONDS]` and `verify --all` also run `syncthing cli` for the GUI API key and address.
 It never reads Syncthing's `config.xml`.
@@ -53,7 +56,7 @@ Settled with Sean at init:
 
 ## Questions still open
 - Should worktrees or submodules, where `.git` is a file, be supported? (See above.)
-- Not covered by tests yet: the global and `info/exclude` files as rule sources, and escaping.
+- Not covered by tests yet: the global excludes file and `.git/info/exclude` as rule sources, and escaping.
 
 ## Vision
 A small public tool.
